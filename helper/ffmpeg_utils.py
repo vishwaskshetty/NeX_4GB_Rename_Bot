@@ -139,22 +139,23 @@ async def generate_sample_video(input_path: str, output_path: str, total_duratio
 
 _NVENC_AVAILABLE = None
 
-def check_nvenc_support() -> bool:
+async def check_nvenc_support() -> bool:
     """
-    Auto-detects host NVIDIA GPU NVENC encoder support (h264_nvenc).
+    Auto-detects host NVIDIA GPU NVENC encoder support (h264_nvenc) asynchronously.
     Cached in _NVENC_AVAILABLE for zero overhead on subsequent checks.
     """
     global _NVENC_AVAILABLE
     if _NVENC_AVAILABLE is not None:
         return _NVENC_AVAILABLE
     try:
-        res = subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=0.04", "-c:v", "h264_nvenc", "-f", "null", "-"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=5
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=0.04",
+            "-c:v", "h264_nvenc", "-f", "null", "-",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
         )
-        _NVENC_AVAILABLE = (res.returncode == 0)
+        await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        _NVENC_AVAILABLE = (proc.returncode == 0)
     except Exception:
         _NVENC_AVAILABLE = False
     return _NVENC_AVAILABLE
@@ -299,7 +300,7 @@ async def apply_video_watermark(
             ], "⚡ CPU Ultrafast"
 
     # Auto-detect host NVENC; fallback to CPU if not supported or on failure
-    gpu_available = check_nvenc_support()
+    gpu_available = await check_nvenc_support()
     attempts = [True, False] if gpu_available else [False]
 
     proc = None
@@ -451,21 +452,23 @@ async def apply_video_watermark(
 
 async def get_video_stream_details(file_path: str) -> dict:
     """
-    Extracts duration, codec_name, pix_fmt, r_frame_rate, width, and height using ffprobe.
+    Extracts duration, codec_name, profile, pix_fmt, r_frame_rate, width, height, and time_base using ffprobe.
     """
     details = {
         "duration": 0.0,
         "codec_name": "h264",
+        "profile": "",
         "pix_fmt": "yuv420p",
         "r_frame_rate": "24/1",
         "width": 1280,
-        "height": 720
+        "height": 720,
+        "time_base": "1/1000"
     }
     try:
         cmd = [
             "ffprobe", "-v", "error",
             "-select_streams", "v:0",
-            "-show_entries", "stream=codec_name,pix_fmt,r_frame_rate,width,height:format=duration",
+            "-show_entries", "stream=codec_name,profile,pix_fmt,r_frame_rate,width,height,time_base:format=duration",
             "-of", "json",
             file_path
         ]
@@ -486,10 +489,12 @@ async def get_video_stream_details(file_path: str) -> dict:
             if streams:
                 st = streams[0]
                 details["codec_name"] = str(st.get("codec_name", "h264")).lower()
+                details["profile"] = str(st.get("profile", "") or "").strip()
                 details["pix_fmt"] = str(st.get("pix_fmt", "yuv420p"))
                 details["r_frame_rate"] = str(st.get("r_frame_rate", "24/1"))
                 details["width"] = int(st.get("width", 1280) or 1280)
                 details["height"] = int(st.get("height", 720) or 720)
+                details["time_base"] = str(st.get("time_base", "1/1000") or "1/1000")
                 if not details["duration"] and "duration" in st:
                     try:
                         details["duration"] = float(st["duration"])
@@ -569,10 +574,17 @@ async def apply_smart_interval_watermark(
         dur = 60.0
 
     codec_name = details["codec_name"]
+    profile_raw = details.get("profile", "")
     pix_fmt = details["pix_fmt"]
     r_frame_rate = details["r_frame_rate"]
     vid_w = details["width"]
     vid_h = details["height"]
+
+    is_hevc = codec_name in ("hevc", "h265")
+    is_h264 = codec_name in ("h264", "avc", "avc1")
+    use_ts = is_h264 or is_hevc
+    bsf_name = "hevc_mp4toannexb" if is_hevc else "h264_mp4toannexb"
+    seg_ext = "ts" if use_ts else "mkv"
 
     norm_pos = str(position).lower().strip() if position else "top_left"
     pos_coords_img = {
@@ -635,7 +647,7 @@ async def apply_smart_interval_watermark(
             k_end = dur
 
         if k_end - k_start >= 3.0:
-            wm_ranges.append((round(k_start, 2), round(k_end, 2)))
+            wm_ranges.append((round(k_start, 6), round(k_end, 6)))
             prev_end = k_end
 
     # 3. Build sequence of alternating unwatermarked (copy) and watermarked (wm) segments
@@ -692,13 +704,50 @@ async def apply_smart_interval_watermark(
             f"fontsize=h*0.04:shadowcolor=black@0.6:shadowx=2:shadowy=2:{coords_txt}"
         )
 
-    # 5. Matching codec & encoder
-    use_gpu = check_nvenc_support()
-    is_hevc = codec_name in ("hevc", "h265")
+    # 5. Matching codec, profile & encoder
+    use_gpu = await check_nvenc_support()
     if is_hevc:
         v_codec = "hevc_nvenc" if use_gpu else "libx265"
     else:
         v_codec = "h264_nvenc" if use_gpu else "libx264"
+
+    prof_key = str(profile_raw or "").lower().replace(" ", "")
+    prof_map_h264 = {
+        "constrainedbaseline": "baseline",
+        "baseline": "baseline",
+        "main": "main",
+        "high": "high",
+        "high10": "high10",
+        "high422": "high422",
+        "high444": "high444",
+    }
+    prof_map_hevc = {
+        "main": "main",
+        "main10": "main10",
+        "mainstillpicture": "mainstillpicture",
+    }
+    mapped_profile = prof_map_hevc.get(prof_key) if is_hevc else prof_map_h264.get(prof_key)
+    if mapped_profile == "high10" and pix_fmt in ("yuv420p", "nv12"):
+        mapped_profile = "high"
+
+    enc_params = [
+        "-c:v", v_codec,
+        "-preset", "p4" if use_gpu else "ultrafast",
+        "-cq" if use_gpu else "-crf", "26",
+        "-pix_fmt", pix_fmt,
+        "-r", r_frame_rate,
+        "-g", "48",
+    ]
+    if mapped_profile:
+        enc_params.extend(["-profile:v", mapped_profile])
+    if use_gpu:
+        enc_params.extend(["-no-scenecut", "1"])
+    elif is_hevc:
+        enc_params.extend(["-x265-params", "scenecut=0"])
+    else:
+        enc_params.extend(["-sc_threshold", "0"])
+    if use_ts:
+        enc_params.extend(["-bsf:v", bsf_name])
 
     # Temporary directory for segments
     seg_dir = os.path.join(os.path.dirname(output_path), f"smart_wm_{int(time.time()*1000)}")
@@ -718,8 +767,9 @@ async def apply_smart_interval_watermark(
             ):
                 return False
 
-            seg_out = os.path.join(seg_dir, f"seg_{i:04d}.mkv")
+            seg_out = os.path.join(seg_dir, f"seg_{i:04d}.{seg_ext}")
             seg_files.append(seg_out)
+            seg_dur = max(0.1, e_time - s_time)
 
             if status_msg and (i % 2 == 0 or i == total_segs - 1):
                 try:
@@ -739,62 +789,73 @@ async def apply_smart_interval_watermark(
                 except Exception:
                     pass
 
+            if s_time > 0.0:
+                pre_ss = max(0.0, s_time - 0.5)
+                post_ss = max(0.0, s_time - pre_ss - 0.01)
+                seek_in_args = ["-ss", f"{pre_ss:.6f}"]
+                seek_post_args = ["-ss", f"{post_ss:.6f}"] if post_ss > 0.0 else []
+            else:
+                seek_in_args = []
+                seek_post_args = []
+
             if seg_type == "copy":
                 cmd = [
                     "ffmpeg", "-y",
-                    "-ss", f"{s_time:.2f}",
+                    *seek_in_args,
                     "-i", input_path,
-                    "-to", f"{e_time:.2f}",
-                    "-copyts",
+                    *seek_post_args,
+                    "-t", f"{seg_dur:.6f}",
                     "-avoid_negative_ts", "make_zero",
-                    "-map", "0",
-                    "-c", "copy",
-                    seg_out
+                    "-map", "0:v:0",
+                    "-map", "0:a?",
+                    "-sn",
+                    "-c:v", "copy",
                 ]
+                if use_ts:
+                    cmd.extend(["-bsf:v", bsf_name])
+                cmd.extend(["-c:a", "copy"])
+                if use_ts:
+                    cmd.extend(["-f", "mpegts"])
+                else:
+                    cmd.extend(["-reset_timestamps", "1"])
+                cmd.append(seg_out)
             else:
                 if is_img:
                     cmd = [
                         "ffmpeg", "-y",
-                        "-ss", f"{s_time:.2f}",
+                        *seek_in_args,
                         "-i", input_path,
                         "-i", wm_ready_path,
-                        "-to", f"{e_time:.2f}",
-                        "-copyts",
+                        *seek_post_args,
+                        "-t", f"{seg_dur:.6f}",
                         "-avoid_negative_ts", "make_zero",
                         "-filter_complex", f"[0:v][1:v]overlay={coords_img}:shortest=1:format=auto[outv]",
                         "-map", "[outv]",
                         "-map", "0:a?",
-                        "-map", "0:s?",
-                        "-c:v", v_codec,
-                        "-preset", "ultrafast",
-                        "-crf", "26",
-                        "-pix_fmt", pix_fmt,
-                        "-r", r_frame_rate,
+                        "-sn",
+                        *enc_params,
                         "-c:a", "copy",
-                        "-c:s", "copy",
-                        seg_out
+                        "-reset_timestamps", "1",
                     ]
                 else:
                     cmd = [
                         "ffmpeg", "-y",
-                        "-ss", f"{s_time:.2f}",
+                        *seek_in_args,
                         "-i", input_path,
-                        "-to", f"{e_time:.2f}",
-                        "-copyts",
+                        *seek_post_args,
+                        "-t", f"{seg_dur:.6f}",
                         "-avoid_negative_ts", "make_zero",
                         "-vf", vf_filter,
                         "-map", "0:v:0",
                         "-map", "0:a?",
-                        "-map", "0:s?",
-                        "-c:v", v_codec,
-                        "-preset", "ultrafast",
-                        "-crf", "26",
-                        "-pix_fmt", pix_fmt,
-                        "-r", r_frame_rate,
+                        "-sn",
+                        *enc_params,
                         "-c:a", "copy",
-                        "-c:s", "copy",
-                        seg_out
+                        "-reset_timestamps", "1",
                     ]
+                if use_ts:
+                    cmd.extend(["-f", "mpegts"])
+                cmd.append(seg_out)
 
             proc = await asyncio.create_subprocess_exec(
                 *_wrap_nice(cmd),
@@ -804,7 +865,8 @@ async def apply_smart_interval_watermark(
             _, err_bytes = await proc.communicate()
             if proc.returncode != 0:
                 err_text = err_bytes.decode('utf-8', errors='ignore') if err_bytes else ""
-                logger.error(f"Segment {i} failed ({proc.returncode}): {err_text[-500:]}")
+                print(f"❌ [SMART WM] Segment {i} failed ({proc.returncode}):\n{err_text[-800:]}", flush=True)
+                logger.error(f"Segment {i} failed ({proc.returncode}): {err_text[-800:]}")
                 return False
 
         # 6. Concat all segments together
@@ -831,6 +893,7 @@ async def apply_smart_interval_watermark(
             "-i", list_file,
             "-map", "0",
             "-c", "copy",
+            "-fflags", "+genpts",
             "-movflags", "+faststart",
             output_path
         ]
@@ -842,7 +905,8 @@ async def apply_smart_interval_watermark(
         _, err_bytes = await proc.communicate()
         if proc.returncode != 0:
             err_text = err_bytes.decode('utf-8', errors='ignore') if err_bytes else ""
-            logger.error(f"Concat failed ({proc.returncode}): {err_text[-500:]}")
+            print(f"❌ [SMART WM] Concat failed ({proc.returncode}):\n{err_text[-800:]}", flush=True)
+            logger.error(f"Concat failed ({proc.returncode}): {err_text[-800:]}")
             return False
 
         return os.path.exists(output_path) and os.path.getsize(output_path) > 0

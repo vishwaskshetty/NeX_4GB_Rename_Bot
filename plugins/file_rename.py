@@ -2212,10 +2212,11 @@ async def execute_rename_pipeline(
                         os.replace(file_path, final_file_path)
                         file_path = final_file_path
 
-                # Re-fetch dims from local file if available
-                (f_dur, f_w, f_h) = await _fetch_dims(file_path)
-                if f_dur or f_w or f_h:
-                    duration, width, height = f_dur, f_w, f_h
+                # Re-fetch dims from local file only when remuxing or video dimensions are missing
+                if is_remux_needed or (upload_type == "video" and not duration):
+                    (f_dur, f_w, f_h) = await _fetch_dims(file_path)
+                    if f_dur or f_w or f_h:
+                        duration, width, height = f_dur, f_w, f_h
 
                 await ms.edit(upload_mode_tag)
                 upload_start = time.time()
@@ -2794,16 +2795,21 @@ async def execute_rename_pipeline(
         _cleanup_memory(client, getattr(client, "app_4gb", None) or app_4gb)
 
 
-@Client.on_message(filters.private & filters.command(["reset_task", "cleartask", "unfreeze"]))
+@Client.on_message(filters.private & filters.command(["clear", "reset_task", "cleartask", "unfreeze"]))
 async def reset_task_cmd(client, message):
     user_id = message.from_user.id
     ACTIVE_USER_TASKS[user_id] = 0
     USER_FILE_CONTEXT.pop(user_id, None)
     USER_RENAME_CACHE.pop(user_id, None)
+    USER_STATE.pop(user_id, None)
+    USER_QUEUE.pop(user_id, None)
+    CANCEL_REQUESTS.discard(user_id)
+    if message.chat:
+        CANCEL_REQUESTS.discard(message.chat.id)
     await db.reset_user_tasks(user_id)
     _cleanup_memory(client, getattr(client, "app_4gb", None) or app_4gb)
     await message.reply_text(
-        "✅ <b>Your active task queue and cache have been completely cleared!</b>\n\n"
+        "✅ <b>Your active task locks, pending states, and queue have been completely cleared!</b>\n\n"
         "You can now send files again smoothly. 🚀\n\n"
         "⚡ @Nex_bots",
         **safe_reply_params(message.id)

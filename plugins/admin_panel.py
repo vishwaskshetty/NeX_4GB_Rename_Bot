@@ -2271,12 +2271,36 @@ async def cb_owner_reset_stuck(client: Client, query: CallbackQuery):
     except Exception:
         pass
     try:
-        from plugins.file_rename import ACTIVE_USER_TASKS, USER_QUEUE
+        USER_STATE.clear()
+    except Exception:
+        pass
+    try:
+        from helper.utils import CANCEL_REQUESTS
+        CANCEL_REQUESTS.clear()
+    except Exception:
+        pass
+    try:
+        from plugins.file_rename import (
+            ACTIVE_USER_TASKS,
+            USER_QUEUE,
+            USER_FILE_CONTEXT,
+            USER_RENAME_CACHE,
+            ACTIVE_WORK_DIRS,
+        )
         ACTIVE_USER_TASKS.clear()
         USER_QUEUE.clear()
+        USER_FILE_CONTEXT.clear()
+        USER_RENAME_CACHE.clear()
+        for w_dir in list(ACTIVE_WORK_DIRS):
+            try:
+                if w_dir and os.path.exists(w_dir):
+                    shutil.rmtree(w_dir, ignore_errors=True)
+            except Exception:
+                pass
+        ACTIVE_WORK_DIRS.clear()
     except (ImportError, Exception):
         pass
-    await query.answer("All active queues and pending tasks cleared! 🧹", show_alert=True)
+    await query.answer("All active locks, pending states, queues, and temp folders cleared! 🧹", show_alert=True)
     text, markup = await build_health_report(client)
     await edit_message_content(query.message, text, reply_markup=markup)
 

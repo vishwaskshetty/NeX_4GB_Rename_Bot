@@ -123,6 +123,7 @@ USER_COMMANDS = [
     BotCommand("del_dump", "🗑️ Remove Personal Dump Channel"),
     BotCommand("donate", "❤️ Support & Donate to Developer"),
     BotCommand("cancel", "🛑 Cancel Active Rename Task"),
+    BotCommand("clear", "🧹 Clear Stuck Tasks & Reset State"),
     BotCommand("reset_task", "🧹 Reset Stuck Task Queue")
 ]
 
