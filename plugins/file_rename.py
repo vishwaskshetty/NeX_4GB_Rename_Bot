@@ -194,8 +194,6 @@ async def rename_start(client, message):
             quote=True
         )
         return
-    if message.from_user and USER_STATE.get(message.from_user.id) == "track_collect":
-        return
     if message.chat and await is_duplicate_update(f"media_{message.chat.id}_{message.id}"):
         return
     file = message.document or message.video or message.audio

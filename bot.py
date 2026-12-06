@@ -85,7 +85,6 @@ def _global_asyncio_exception_handler(loop, context):
 USER_COMMANDS = [
     BotCommand("start", "Start Bot & Main Menu"),
     BotCommand("profile", "View Your Profile & Quotas"),
-    BotCommand("track", "Create Tracked File Share Links"),
     BotCommand("donate", "Support the Developer"),
     BotCommand("help", "Help Guide"),
     BotCommand("cancel", "Cancel Active Action"),

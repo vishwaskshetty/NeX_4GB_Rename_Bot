@@ -39,8 +39,7 @@ HELP_TEXT_TOOLS = (
     "▸ 📸 <b>Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ : Cᴀᴘᴛᴜʀᴇ ᴄᴜꜱᴛᴏᴍ ᴛɪᴍᴇꜱᴛᴀᴍᴘꜱ ᴏʀ 5 ʜᴅ ꜰʀᴀᴍᴇꜱ.</b>\n"
     "▸ 🎧 <b>Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ / Sᴜʙꜱ : Exᴛʀᴀᴄᴛ ᴀɴʏ ᴀᴜᴅɪᴏ ᴏʀ ꜱᴜʙᴛɪᴛʟᴇ ᴛʀᴀᴄᴋ.</b>\n"
     "▸ 💧 <b>Cᴜꜱᴛᴏᴍ Wᴀᴛᴇʀᴍᴀʀᴋ : Fʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ꜱɪɴɢʟᴇ-ᴘᴀꜱꜱ ᴡᴀᴛᴇʀᴍᴀʀᴋ (ᴍᴀx 1ᴍ).</b>\n"
-    "▸ 📊 <b>Fɪʟᴇ Iɴꜰᴏ : Iɴꜱᴛᴀɴᴛ ꜰᴜʟʟ ᴍᴇᴅɪᴀɪɴꜰᴏ ꜱᴜᴍᴍᴀʀʏ + .ᴛxᴛ ᴇxᴘᴏʀᴛ.</b>\n"
-    "▸ 🔗 <b>Tʀᴀᴄᴋ Fɪʟᴇ Sʜᴀʀᴇ : Cʀᴇᴀᴛᴇ ᴛʀᴀᴄᴋᴀʙʟᴇ ꜱɪɴɢʟᴇ/ʙᴜʟᴋ ꜱʜᴀʀᴇ ʟɪɴᴋꜱ.</b>\n\n"
+    "▸ 📊 <b>Fɪʟᴇ Iɴꜰᴏ : Iɴꜱᴛᴀɴᴛ ꜰᴜʟʟ ᴍᴇᴅɪᴀɪɴꜰᴏ ꜱᴜᴍᴍᴀʀʏ + .ᴛxᴛ ᴇxᴘᴏʀᴛ.</b>\n\n"
     "<b>⚡ @Nex_bots | 💬 Sᴜᴘᴘᴏʀᴛ: @NexCRSupportbot</b>"
 )
 
@@ -48,7 +47,7 @@ ABOUT_TEXT_TOOLS = (
     "<b>ℹ️ Aʙᴏᴜᴛ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡</b>\n\n"
     "▸ <b>Bᴏᴛ :</b> <b>NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ</b>\n"
     "▸ <b>Eɴɢɪɴᴇ :</b> <b>Pʏʀᴏɢʀᴀᴍ + TɢCʀʏᴘᴛᴏ + FFᴍᴘᴇɢ + MᴇᴅɪᴀIɴꜰᴏ</b>\n"
-    "▸ <b>Fᴇᴀᴛᴜʀᴇꜱ :</b> <b>Sᴀᴍᴘʟᴇꜱ, Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ, Aᴜᴅɪᴏ/Sᴜʙ Exᴛʀᴀᴄᴛᴏʀ, Wᴀᴛᴇʀᴍᴀʀᴋ, MᴇᴅɪᴀIɴꜰᴏ &amp; Fɪʟᴇ Tʀᴀᴄᴋɪɴɢ</b>\n"
+    "▸ <b>Fᴇᴀᴛᴜʀᴇꜱ :</b> <b>Sᴀᴍᴘʟᴇꜱ, Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ, Aᴜᴅɪᴏ/Sᴜʙ Exᴛʀᴀᴄᴛᴏʀ, Wᴀᴛᴇʀᴍᴀʀᴋ &amp; MᴇᴅɪᴀIɴꜰᴏ</b>\n"
     "▸ <b>Uᴘᴅᴀᴛᴇꜱ :</b> <b>@Nex_bots</b>\n"
     "▸ <b>Sᴜᴘᴘᴏʀᴛ :</b> <b>@NexCRSupportbot</b>"
 )
@@ -77,8 +76,7 @@ async def build_start_view(user_id: int, user_mention: str):
             "▸ <b>📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)</b>\n"
             "▸ <b>🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ</b>\n"
             "▸ <b>💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)</b>\n"
-            "▸ <b>📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ</b>\n"
-            "▸ <b>🔗 Tʀᴀᴄᴋᴇᴅ Fɪʟᴇ Sʜᴀʀᴇ (Sɪɴɢʟᴇ &amp; Bᴜʟᴋ)</b>"
+            "▸ <b>📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ</b>"
             f"{rating_line}\n\n"
             "<b>📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!</b>"
         )
@@ -92,8 +90,7 @@ async def build_start_view(user_id: int, user_mention: str):
             "▸ <b>📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)</b>\n"
             "▸ <b>🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ</b>\n"
             "▸ <b>💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)</b>\n"
-            "▸ <b>📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ</b>\n"
-            "▸ <b>🔗 Tʀᴀᴄᴋᴇᴅ Fɪʟᴇ Sʜᴀʀᴇ (Sɪɴɢʟᴇ &amp; Bᴜʟᴋ)</b>"
+            "▸ <b>📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ</b>"
             f"{rating_line}\n\n"
             "<b>ℹ️ 4GB Rᴇɴᴀᴍᴇ ɪꜱ ᴛᴇᴍᴘᴏʀᴀʀɪʟʏ ᴘᴀᴜꜱᴇᴅ. Sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠ ᴛᴏ ʙʀɪɴɢ ɪᴛ ʙᴀᴄᴋ!</b>\n"
             "<b>📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!</b>"
@@ -102,17 +99,14 @@ async def build_start_view(user_id: int, user_mention: str):
     rows = [
         [
             InlineKeyboardButton("👤 Pʀᴏꜰɪʟᴇ", callback_data="open_profile"),
-            InlineKeyboardButton("🔗 Tʀᴀᴄᴋ Fɪʟᴇ Sʜᴀʀᴇ", callback_data="open_track_menu"),
-        ],
-        [
             InlineKeyboardButton("📚 Hᴇʟᴘ Gᴜɪᴅᴇ", callback_data="help"),
+        ],
+        [
             InlineKeyboardButton("ℹ️ Aʙᴏᴜᴛ Bᴏᴛ", callback_data="about"),
-        ],
-        [
             InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate"),
-            InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data="rate_open:0"),
         ],
         [
+            InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data="rate_open:0"),
             InlineKeyboardButton("💡 Rᴇǫᴜᴇsᴛ Fᴇᴀᴛᴜʀᴇ", callback_data="req_feature"),
         ],
     ]
@@ -328,18 +322,11 @@ async def start(client, message):
         except Exception:
             pass
 
-    # Process Tracked File Share or Referral Deep Link
+    # Process Referral Deep Link
     text_parts = message.text.split(maxsplit=1)
-    if len(text_parts) > 1:
+    if len(text_parts) > 1 and is_new:
         param = text_parts[1].strip()
-        if param.startswith("trk_"):
-            try:
-                from plugins.track_share import deliver_tracked_share
-                await deliver_tracked_share(client, user_id, param[4:])
-                return
-            except Exception as te:
-                print(f"Tracked share delivery error: {te}", flush=True)
-        if param.startswith("ref_") and is_new:
+        if param.startswith("ref_"):
             try:
                 inviter_id = int(param.split("ref_")[1])
                 ok, res = await _safe(db.process_referral(inviter_id, user_id), default=(False, {}))

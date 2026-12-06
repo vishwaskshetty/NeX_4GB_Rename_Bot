@@ -343,15 +343,7 @@ async def check_sub_callback_handler(client, query: CallbackQuery):
             await query.message.delete()
         except Exception:
             pass
-        deep_param = PENDING_DEEP_LINK.pop(user_id, None)
-        if deep_param and deep_param.startswith("trk_"):
-            try:
-                from plugins.track_share import deliver_tracked_share
-                await deliver_tracked_share(client, user_id, deep_param[4:])
-                return
-            except Exception as de:
-                print(f"Deep link resume error: {de}", flush=True)
-
+        PENDING_DEEP_LINK.pop(user_id, None)
         pending_msg = PENDING_FILE_MSG.pop(user_id, None)
         if pending_msg:
             try:
