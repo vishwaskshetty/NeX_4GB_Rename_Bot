@@ -315,13 +315,22 @@ async def rename_start(client, message):
 
     # Check 4GB Secondary Client
     client_4gb = getattr(client, "app_4gb", None) or app_4gb
-    if file_size > (2 * 1024 * 1024 * 1024) and not client_4gb:
+    mode_4gb_on = bool(bot_settings.get("mode_4gb_enabled", False))
+    is_app4gb_ready = bool(
+        mode_4gb_on
+        and client_4gb
+        and getattr(client, "app_4gb_started", False)
+        and getattr(client, "app_4gb_is_premium", False)
+    )
+    if file_size > (2 * 1024 * 1024 * 1024) and not is_app4gb_ready:
         await message.reply_text(
-            "🚫 <b>Files larger than 2GB require 4GB Premium Mode!</b>\n\n"
-            "<i>Telegram restricts standard bot tokens to 2GB uploads.\n"
-            "To enable 4GB uploads, configure <code>STRING_SESSION</code> with a Telegram Premium account.\n"
-            "Need help? Contact @NexCRSupportbot.</i>",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💬 Support Bot", url="https://t.me/NexCRSupportbot")]]),
+            "🚫 <b>2GB–4GB Premium Uploads Are Currently Paused!</b>\n\n"
+            "<i>Files under 2GB are fully supported via standard Bot API.\n"
+            "Want 4GB rename back? Support the developer to help cover Telegram Premium &amp; server costs!</i>",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data="donate_from_file:0")],
+                [InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close")]
+            ]),
             quote=True
         )
         return
@@ -377,6 +386,53 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
     upload_type = "document" if upload_mode == "Document" else "video"
     upload_btn_label = "📄 Upload As: Document" if upload_type == "document" else "🎬 Upload As: Video"
 
+    bot_settings = await db.get_bot_settings()
+    is_owner = (user_id in Config.ADMIN)
+    public_rename_on = bool(bot_settings.get("public_rename_enabled", False))
+    f_id = file_msg_id or 0
+
+    if not is_owner and not public_rename_on:
+        media_info_text = (
+            "<b>◈ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ 🗂️</b>\n\n"
+            f"▸ <b>ꜰɪʟᴇ :</b> <code>{html.escape(filename)}</code>\n"
+            f"▸ <b>ꜱɪᴢᴇ :</b> <code>{filesize}</code>\n\n"
+            "ℹ️ ʀᴇɴᴀᴍᴇ ɪs ᴄᴜʀʀᴇɴᴛʟʏ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ғᴏʀ ɴᴏᴡ.\n"
+            "💝 ᴡᴀɴᴛ 4ɢʙ ʀᴇɴᴀᴍᴇ ʙᴀᴄᴋ? sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴛᴏ ʜᴇʟᴘ ᴄᴏᴠᴇʀ ᴛᴇʟᴇɢʀᴀᴍ ᴘʀᴇᴍɪᴜᴍ & sᴇʀᴠᴇʀ ᴄᴏsᴛs!\n"
+            "ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ᴛʜᴇ ғʀᴇᴇ ᴛᴏᴏʟs ʙᴇʟᴏᴡ:"
+        )
+        if is_video:
+            buttons = [
+                [
+                    InlineKeyboardButton("🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ", callback_data=f"pub_sample_{f_id}"),
+                    InlineKeyboardButton("📸 Sᴄʀᴇᴇɴsʜᴏᴛs", callback_data=f"pub_ss_{f_id}")
+                ],
+                [
+                    InlineKeyboardButton("💧 Aᴘᴘʟʏ Wᴀᴛᴇʀᴍᴀʀᴋ (Mᴀx 1ᴍ)", callback_data=f"pub_wm_{f_id}"),
+                    InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}")
+                ],
+                [
+                    InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data=f"donate_from_file:{f_id}"),
+                    InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data=f"rate_open:{f_id}")
+                ],
+                [
+                    InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close")
+                ]
+            ]
+        else:
+            buttons = [
+                [
+                    InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}")
+                ],
+                [
+                    InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data=f"donate_from_file:{f_id}"),
+                    InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data=f"rate_open:{f_id}")
+                ],
+                [
+                    InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close")
+                ]
+            ]
+        return media_info_text, InlineKeyboardMarkup(buttons)
+
     media_info_text = (
         "<b>◈ NᴇX Mᴇᴅɪᴀ Iɴꜰᴏ 🗂️</b>\n\n"
         f"▸ <b>Fɪʟᴇɴᴀᴍᴇ :</b> <code>{html.escape(filename)}</code>\n"
@@ -387,7 +443,6 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
         "<i>Select an action below:</i>"
     )
 
-    f_id = file_msg_id or 0
     if is_video:
         buttons = [
             [
@@ -404,14 +459,15 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
             ],
             [
                 InlineKeyboardButton("🎧 Edit Tracks", callback_data=f"inspect_tracks_{f_id}"),
-                InlineKeyboardButton("🎬 Sample Video", callback_data=f"extract_sample_only_{f_id}"),
-                InlineKeyboardButton("📸 Screenshots", callback_data=f"extract_ss_only_{f_id}")
+                InlineKeyboardButton("🎬 Sample Video", callback_data=f"pub_sample_{f_id}"),
+                InlineKeyboardButton("📸 Screenshots", callback_data=f"pub_ss_{f_id}")
             ],
             [
-                InlineKeyboardButton("💧 Watermark Settings", callback_data=f"file_wm_settings:{f_id}"),
-                InlineKeyboardButton("⚙️ Settings", callback_data=f"file_settings:{f_id}")
+                InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}"),
+                InlineKeyboardButton("💧 Watermark Settings", callback_data=f"file_wm_settings:{f_id}")
             ],
             [
+                InlineKeyboardButton("⚙️ Settings", callback_data=f"file_settings:{f_id}"),
                 InlineKeyboardButton("❌ Cancel", callback_data="close")
             ]
         ]
@@ -422,6 +478,7 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
                 InlineKeyboardButton("⚡ Auto-Rename", callback_data=f"auto_rename_{f_id}")
             ],
             [
+                InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}"),
                 InlineKeyboardButton(upload_btn_label, callback_data=f"toggle_media_upload_mode_{f_id}")
             ],
             [
@@ -1879,8 +1936,15 @@ async def execute_rename_pipeline(
             bridge_channel = parse_channel_id(user_dump or vdisk_ch or Config.DUMP_CHANNEL or Config.FILES_CHANNEL or Config.LOG_CHANNEL)
             is_4gb = file_size > (1.95 * 1024 * 1024 * 1024)
             client_4gb = getattr(client, "app_4gb", None) or app_4gb
-            is_prem_active = bool(client_4gb and (getattr(client, "app_4gb_started", False) or getattr(client_4gb, "is_connected", False) or getattr(client_4gb, "storage", None)))
-            # Route ALL files through Premium app_4gb client whenever active for unthrottled Telegram speed
+            bot_settings = await db.get_bot_settings()
+            mode_4gb_on = bool(bot_settings.get("mode_4gb_enabled", False))
+            is_prem_active = bool(
+                mode_4gb_on
+                and client_4gb
+                and getattr(client, "app_4gb_started", False)
+                and getattr(client, "app_4gb_is_premium", False)
+            )
+            # Route <2GB files through standard Bot API client when 4GB Premium is inactive/off
             uploader = client_4gb if is_prem_active else client
             upload_mode_tag = "<b>◈ 4ɢʙ ᴘʀᴇᴍɪᴜᴍ ᴜᴘʟᴏᴀᴅɪɴɢ... 🚀</b>" if is_prem_active else "<b>◈ ᴜᴘʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ... 🚀</b>"
 

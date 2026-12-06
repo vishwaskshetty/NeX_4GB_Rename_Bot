@@ -100,8 +100,13 @@ async def build_owner_panel(client: Client):
     fsub = await _safe(db.get_fsub_settings(), default={"channel": Config.FORCE_SUB, "mode": "normal", "enabled": bool(Config.FORCE_SUB)})
     fsub_mode_str = "Request 🔒" if fsub.get("mode") == "request" else "Normal 🌐"
     
-    has_4gb = bool(getattr(client, "app_4gb", None))
-    engine_str = "Active 🟢 (4GB Session)" if has_4gb else "Inactive 🔴 (2GB Mode)"
+    has_4gb = bool(getattr(client, "app_4gb", None) and getattr(client, "app_4gb_started", False) and getattr(client, "app_4gb_is_premium", False))
+    engine_str = "Active 🟢 (4GB Premium)" if has_4gb else "Inactive 🔴 (<2GB Mode)"
+    bot_settings = await _safe(db.get_bot_settings(), default={})
+    pub_rename_on = bool(bot_settings.get("public_rename_enabled", False))
+    mode_4gb_on = bool(bot_settings.get("mode_4gb_enabled", False))
+    pub_rename_str = "ON 🟢" if pub_rename_on else "OFF 🔴"
+    mode_4gb_str = "ON 🟢" if mode_4gb_on else "OFF 🔴"
     
     total_users = await _safe(db.total_users_count(), default=0)
     auth_users  = await _safe(db.get_auth_users(),    default=[])
@@ -131,6 +136,7 @@ async def build_owner_panel(client: Client):
         f"◈ <b>🌐 Mode :</b> <code>{mode_str}</code> | <b>🛠️ Maint :</b> <code>{maint_str}</code>\n"
         f"◈ <b>🛡️ Lock :</b> <code>{protect_str}</code> | <b>📢 FSub :</b> <code>{fsub_mode_str}</code>\n"
         f"◈ <b>🚀 4GB Client :</b> <code>{engine_str}</code>\n"
+        f"◈ <b>✏️ Public Rename :</b> <code>{pub_rename_str}</code> | <b>🚀 4GB Mode :</b> <code>{mode_4gb_str}</code>\n"
         f"◈ <b>💳 Active UPI :</b> <code>{upi_id}</code>\n\n"
         f"◈ <b>👥 Total Users :</b> <code>{total_users}</code> | <b>Trials :</b> <code>{trials_cnt}</code>\n"
         f"◈ <b>💎 Premium :</b> <code>{total_prem}</code> (🥈{silver_cnt} 🥇{gold_cnt} 💎{diam_cnt})\n"
@@ -149,6 +155,14 @@ async def build_owner_panel(client: Client):
         [
             InlineKeyboardButton(f"🌐 Mᴏᴅᴇ: {mode_str}", callback_data="cb_owner_toggle_mode"),
             InlineKeyboardButton(f"🛠️ Mᴀɪɴᴛ: {maint_str}", callback_data="cb_owner_toggle_maint")
+        ],
+        [
+            InlineKeyboardButton(f"✏️ Public Rename: {pub_rename_str}", callback_data="cb_otoggle_pub_rename"),
+            InlineKeyboardButton(f"🚀 4GB Mode: {mode_4gb_str}", callback_data="cb_otoggle_4gb_mode")
+        ],
+        [
+            InlineKeyboardButton("💝 Donation Settings", callback_data="cb_owner_donation_cfg"),
+            InlineKeyboardButton("💳 Payment & QR", callback_data="cb_owner_payment_cfg")
         ],
         [
             InlineKeyboardButton("💎 Pʀɪᴄɪɴɢ Eᴅɪᴛᴏʀ", callback_data="cb_owner_pricing"),
@@ -1362,6 +1376,25 @@ async def owner_state_input_handler(client: Client, message: Message):
 
     state = OWNER_STATE.get(admin_id, {})
     action = state.get("action")
+
+    if action == "upload_upi_qr":
+        photo = message.photo or (
+            message.document if message.document and (
+                (message.document.mime_type or "").startswith("image/")
+                or (message.document.file_name or "").lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+            ) else None
+        )
+        if not photo:
+            return await message.reply_text(
+                "❌ <b>Please send a QR image (Photo or PNG/JPG file).</b>",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cb_owner_donation_cfg")]])
+            )
+        OWNER_STATE.pop(admin_id, None)
+        await db.update_bot_settings(upi_qr_file_id=photo.file_id)
+        return await message.reply_text(
+            "✅ <b>UPI QR Image Updated!</b>\n\nIt will now appear in the Donation screen.\n\n⚡ @Nex_bots",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💝 Donation Settings", callback_data="cb_owner_donation_cfg")]])
+        )
 
     if not input_text:
         return await message.reply_text("⚠️ Please send valid text or ID.")
@@ -2670,6 +2703,85 @@ async def cb_otoggle_session_handler(client, query: CallbackQuery):
     await db.update_bot_settings(session_upload_enabled=not cur)
     await query.answer(f"4GB Session Upload {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
     text, markup = await build_owner_toggles_panel()
+    await edit_message_content(query.message, text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^cb_otoggle_pub_rename$") & filters.user(Config.ADMIN))
+async def cb_otoggle_pub_rename_handler(client, query: CallbackQuery):
+    s = await db.get_bot_settings()
+    cur = bool(s.get("public_rename_enabled", False))
+    await db.update_bot_settings(public_rename_enabled=not cur)
+    await query.answer(f"Public Rename {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
+    text, markup = await build_owner_panel(client)
+    await edit_message_content(query.message, text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^cb_otoggle_4gb_mode$") & filters.user(Config.ADMIN))
+async def cb_otoggle_4gb_mode_handler(client, query: CallbackQuery):
+    s = await db.get_bot_settings()
+    cur = bool(s.get("mode_4gb_enabled", False))
+    await db.update_bot_settings(mode_4gb_enabled=not cur, session_upload_enabled=not cur)
+    await query.answer(f"4GB Premium Mode {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
+    text, markup = await build_owner_panel(client)
+    await edit_message_content(query.message, text, reply_markup=markup)
+
+
+async def build_owner_donation_panel():
+    s = await db.get_bot_settings()
+    upi_id = await db.get_upi_id()
+    qr_fid = s.get("upi_qr_file_id")
+    stars_on = bool(s.get("stars_donations_enabled", True))
+    text = (
+        "<b>◈ Dᴏɴᴀᴛɪᴏɴ Sᴇᴛᴛɪɴɢꜱ 💝</b>\n\n"
+        f"◈ <b>💳 Active UPI ID :</b> <code>{upi_id}</code>\n"
+        f"◈ <b>🖼️ UPI QR Image :</b> <code>{'Uploaded ✅' if qr_fid else 'Not Set ❌'}</code>\n"
+        f"◈ <b>⭐ Stars Donations :</b> <code>{'ON 🟢' if stars_on else 'OFF 🔴'}</code>\n\n"
+        "<i>Configure UPI & Telegram Stars donations below:</i>"
+    )
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("💳 Set UPI ID", callback_data="cb_owner_upi_wiz"),
+            InlineKeyboardButton("🖼️ Upload UPI QR Photo", callback_data="cb_odon_qr_upload")
+        ],
+        [
+            InlineKeyboardButton(f"⭐ Stars Donations: {'ON 🟢' if stars_on else 'OFF 🔴'}", callback_data="cb_odon_toggle_stars")
+        ],
+        [
+            InlineKeyboardButton("⬅️ Back to Owner", callback_data="owner_panel"),
+            InlineKeyboardButton("❌ Close", callback_data="close")
+        ]
+    ])
+    return text, markup
+
+
+@Client.on_callback_query(filters.regex(r"^cb_owner_donation_cfg$") & filters.user(Config.ADMIN))
+async def cb_owner_donation_cfg_handler(client, query: CallbackQuery):
+    OWNER_STATE.pop(query.from_user.id, None)
+    text, markup = await build_owner_donation_panel()
+    await edit_message_content(query.message, text, reply_markup=markup)
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^cb_odon_qr_upload$") & filters.user(Config.ADMIN))
+async def cb_odon_qr_upload_handler(client, query: CallbackQuery):
+    OWNER_STATE[query.from_user.id] = {"action": "upload_upi_qr"}
+    text = (
+        "🖼️ <b><u>Upload UPI QR Image</u></b>\n\n"
+        "Send the UPI QR code photo (as a Photo or PNG/JPG file) now.\n\n"
+        "<i>Or tap Cancel below to exit.</i>"
+    )
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cb_owner_donation_cfg")]])
+    await edit_message_content(query.message, text, reply_markup=markup)
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^cb_odon_toggle_stars$") & filters.user(Config.ADMIN))
+async def cb_odon_toggle_stars_handler(client, query: CallbackQuery):
+    s = await db.get_bot_settings()
+    cur = bool(s.get("stars_donations_enabled", True))
+    await db.update_bot_settings(stars_donations_enabled=not cur)
+    await query.answer(f"Stars Donations {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
+    text, markup = await build_owner_donation_panel()
     await edit_message_content(query.message, text, reply_markup=markup)
 
 

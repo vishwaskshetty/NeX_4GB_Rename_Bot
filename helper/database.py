@@ -212,6 +212,7 @@ class Database:
             total_screenshots_generated=0,
             total_watermarks_applied=0,
             total_metadata_applied=0,
+            wm_used_seconds=0,
             referral_points=0,
             total_referrals=0,
             referral_rewards_claimed=0,
@@ -1535,6 +1536,10 @@ class Database:
             "base_month_price_inr": int(cfg.get("base_month_price_inr", cfg.get("plan_2_base_inr", 180))),
             "ram_disk_enabled": bool(cfg.get("ram_disk_enabled", True)),
             "session_upload_enabled": bool(cfg.get("session_upload_enabled", True)),
+            "public_rename_enabled": bool(cfg.get("public_rename_enabled", False)),
+            "mode_4gb_enabled": bool(cfg.get("mode_4gb_enabled", False)),
+            "stars_donations_enabled": bool(cfg.get("stars_donations_enabled", True)),
+            "upi_qr_file_id": cfg.get("upi_qr_file_id", None),
             "auto_sample_enabled": bool(cfg.get("auto_sample_enabled", True)),
             "auto_screenshot_enabled": bool(cfg.get("auto_screenshot_enabled", True)),
             "payment_qr_url": cfg.get("payment_qr_url", getattr(Config, "QR_PIC", "https://graph.org/file/f0a4f5f54316ee0a71be9.jpg")),
@@ -1624,6 +1629,42 @@ class Database:
                 return False
             # On network timeout or DB error, allow execution so local dedup handles it
             return True
+
+    # ==================== WATERMARK QUOTA & FEEDBACK ====================
+    async def get_wm_used_seconds(self, user_id: int) -> int:
+        try:
+            user = await self.col.find_one({'_id': int(user_id)}, {'wm_used_seconds': 1})
+            return int((user or {}).get('wm_used_seconds', 0) or 0)
+        except Exception:
+            return 0
+
+    async def add_wm_used_seconds(self, user_id: int, seconds: int) -> int:
+        sec = max(0, int(seconds))
+        if sec <= 0:
+            return await self.get_wm_used_seconds(user_id)
+        try:
+            await self.col.update_one(
+                {'_id': int(user_id)},
+                {'$inc': {'wm_used_seconds': sec}},
+                upsert=True
+            )
+            return await self.get_wm_used_seconds(user_id)
+        except Exception:
+            return 0
+
+    async def save_feedback(self, user_id: int, name: str, rating: int, comment: str = "", context: str = ""):
+        try:
+            doc = {
+                "user_id": int(user_id),
+                "name": str(name or "User"),
+                "rating": max(1, min(5, int(rating))),
+                "comment": str(comment or "").strip(),
+                "context": str(context or "").strip(),
+                "ts": time.time(),
+            }
+            await self.db.feedback.insert_one(doc)
+        except Exception:
+            pass
 
 
 db = Database(Config.DB_URL, Config.DB_NAME)

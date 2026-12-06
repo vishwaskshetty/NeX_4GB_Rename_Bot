@@ -43,6 +43,9 @@ def build_start_keyboard(user_id: int) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton('📚 Hᴇʟᴘ Gᴜɪᴅᴇ', callback_data='help'),
             InlineKeyboardButton('ℹ️ Aʙᴏᴜᴛ Bᴏᴛ', callback_data='about')
+        ],
+        [
+            InlineKeyboardButton('💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ', callback_data='cb_donate')
         ]
     ]
     if user_id in Config.ADMIN:

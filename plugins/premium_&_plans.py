@@ -786,15 +786,20 @@ async def successful_payment_handler(client, message: Message):
             f"⚡ @Nex_bots",
             quote=True
         )
+        alert = (
+            "❤️ <b>New Stars Donation!</b>\n\n"
+            f"👤 <b>Donor:</b> {message.from_user.mention} (<code>{user_id}</code>)\n"
+            f"⭐ <b>Amount:</b> {don_amount} Stars\n\n"
+            "⚡ @Nex_bots"
+        )
+        targets = set()
         if Config.LOG_CHANNEL and Config.LOG_CHANNEL != 0:
+            targets.add(Config.LOG_CHANNEL)
+        if getattr(Config, "OWNER_ID", None):
+            targets.add(Config.OWNER_ID)
+        for tgt in targets:
             try:
-                alert = (
-                    "❤️ <b>New Stars Donation!</b>\n\n"
-                    f"👤 <b>Donor:</b> {message.from_user.mention} (<code>{user_id}</code>)\n"
-                    f"⭐ <b>Amount:</b> {don_amount} Stars\n\n"
-                    "⚡ @Nex_bots"
-                )
-                await client.send_message(Config.LOG_CHANNEL, sanitize_secrets(alert))
+                await client.send_message(tgt, sanitize_secrets(alert))
             except Exception:
                 pass
         return

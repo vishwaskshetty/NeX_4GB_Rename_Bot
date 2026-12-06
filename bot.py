@@ -190,6 +190,7 @@ class Bot(Client):
         )
         self.app_4gb = app_4gb
         self.app_4gb_started = False
+        self.app_4gb_is_premium = False
         self._is_running = True
 
     async def start(self):
@@ -281,9 +282,13 @@ class Bot(Client):
         if self.app_4gb:
             try:
                 await self.app_4gb.start()
-                self.app_4gb_started = True
                 user_me = await self.app_4gb.get_me()
-                print(f"NeX 4GB Premium Client Started as: {user_me.first_name} (@{user_me.username or 'No Username'}) ✨️")
+                self.app_4gb_started = True
+                self.app_4gb_is_premium = bool(getattr(user_me, "is_premium", False))
+                if self.app_4gb_is_premium:
+                    print(f"NeX 4GB Premium Client Started as: {user_me.first_name} (@{user_me.username or 'No Username'}) ✨️")
+                else:
+                    print(f"⚠️ 4GB Session ({user_me.first_name}) has NO active Telegram Premium — gracefully using <2GB Bot API mode.")
                 # Auto-Detect Owner ID from the 4GB Premium Client
                 if user_me.id not in Config.ADMIN:
                     Config.ADMIN.append(user_me.id)
@@ -321,7 +326,9 @@ class Bot(Client):
                         except Exception as join_err:
                             print(f"⚠️ Auto-join/promote app_4gb note for {ch}: {join_err}")
             except Exception as e:
-                print(f"Error starting 4GB Premium Client: {e}")
+                self.app_4gb_started = False
+                self.app_4gb_is_premium = False
+                print(f"⚠️ 4GB Session unavailable ({e}) — running gracefully in <2GB Bot API mode.")
 
         # Cache Virtual Disk peer on both client and app_4gb to prevent PeerIdInvalid
         try:

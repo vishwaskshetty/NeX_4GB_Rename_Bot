@@ -1,0 +1,828 @@
+import os
+import re
+import time
+import html
+import shutil
+import asyncio
+import traceback
+from typing import List, Optional, Tuple
+
+from pyrogram import Client, filters
+from pyrogram.types import (
+    Message,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+)
+
+from config import Config
+from helper.database import db
+from helper.utils import (
+    USER_STATE,
+    ExpiringStateDict,
+    edit_message_content,
+    progress_for_pyrogram,
+    get_optimal_work_dir,
+    safe_reply_params,
+)
+from helper.fast_transfer import fast_download, _cleanup_memory
+from helper.ffmpeg_utils import (
+    format_hhmmss,
+    get_video_duration_and_dims,
+    apply_clip_watermark,
+    generate_sample_range,
+    generate_screenshots_at_timestamps,
+    extract_mediainfo,
+)
+from plugins.file_rename import (
+    ACTIVE_USER_TASKS,
+    ACTIVE_WORK_DIRS,
+    USER_FILE_CONTEXT,
+)
+from bot import app_4gb
+
+TOOL_CTX = ExpiringStateDict(DEFAULT_TTL=600.0)
+MEDIAINFO_CACHE = ExpiringStateDict(DEFAULT_TTL=600.0)
+FEEDBACK_CTX = ExpiringStateDict(DEFAULT_TTL=600.0)
+
+WM_LIFETIME_LIMIT_SEC = 300
+WM_PER_CLIP_LIMIT_SEC = 60
+
+
+def _fmt_mmss(seconds: int) -> str:
+    sec = max(0, int(seconds))
+    return f"{sec // 60}ᴍ {sec % 60:02d}s"
+
+
+def parse_ts_to_seconds(token: str) -> Optional[float]:
+    s = str(token or "").strip().lower()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?s?", s):
+        return float(s.rstrip("s"))
+    m_hm = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?", s)
+    if m_hm and any(m_hm.groups()):
+        h = float(m_hm.group(1) or 0)
+        m = float(m_hm.group(2) or 0)
+        sec = float(m_hm.group(3) or 0)
+        return h * 3600 + m * 60 + sec
+    parts = s.split(":")
+    try:
+        if len(parts) == 2:
+            return int(parts[0]) * 60 + float(parts[1])
+        if len(parts) == 3:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+    except ValueError:
+        return None
+    return None
+
+
+def parse_time_range(text: str) -> Optional[Tuple[float, float]]:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    # Format 1: "00:10:00 - 00:10:30" or "00:10:00 to 00:10:30"
+    m_dash = re.split(r"\s*(?:-|to|–)\s*", raw, maxsplit=1, flags=re.IGNORECASE)
+    if len(m_dash) == 2:
+        s_val = parse_ts_to_seconds(m_dash[0])
+        e_val = parse_ts_to_seconds(m_dash[1])
+        if s_val is not None and e_val is not None:
+            return (s_val, e_val)
+    # Format 2: "00:10:00 30s"
+    parts = raw.split()
+    if len(parts) == 2:
+        s_val = parse_ts_to_seconds(parts[0])
+        dur_val = parse_ts_to_seconds(parts[1])
+        if s_val is not None and dur_val is not None:
+            return (s_val, s_val + dur_val)
+    return None
+
+
+async def _resolve_file_msg(client: Client, chat_id: int, user_id: int, f_id: int = 0):
+    target_id = f_id or USER_FILE_CONTEXT.get(user_id, {}).get("file_msg_id")
+    if target_id:
+        try:
+            msg = await client.get_messages(chat_id, int(target_id))
+            if msg and (msg.document or msg.video or msg.audio):
+                return msg
+        except Exception:
+            pass
+    return None
+
+
+def _get_msg_duration(file_msg) -> int:
+    if not file_msg:
+        return 0
+    if getattr(file_msg, "video", None):
+        return int(getattr(file_msg.video, "duration", 0) or 0)
+    if getattr(file_msg, "document", None) and getattr(file_msg.document, "attributes", None):
+        for attr in file_msg.document.attributes:
+            d = getattr(attr, "duration", 0)
+            if d:
+                return int(d)
+    return 0
+
+
+async def _download_with_fallback(client, file_msg, dest_path, status_msg, tag: str, user_tier: int):
+    start_time = time.time()
+    dl_ok = False
+    try:
+        dl_res = await fast_download(
+            client=client,
+            message_or_file=file_msg,
+            file_path=dest_path,
+            progress=progress_for_pyrogram,
+            progress_args=(tag, status_msg, start_time, client, user_tier),
+        )
+        dl_ok = bool(dl_res and os.path.exists(dest_path) and os.path.getsize(dest_path) > 0)
+    except Exception as e:
+        print(f"⚠️ fast_download error ({tag}): {e}", flush=True)
+        dl_ok = False
+
+    if not dl_ok:
+        await client.download_media(
+            message=file_msg,
+            file_name=dest_path,
+            progress=progress_for_pyrogram,
+            progress_args=(f"{tag} (ꜰᴀʟʟʙᴀᴄᴋ)", status_msg, start_time, client, user_tier),
+        )
+    return os.path.exists(dest_path) and os.path.getsize(dest_path) > 0
+
+
+async def send_rating_prompt(client: Client, chat_id: int):
+    try:
+        markup = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("⭐ 1", callback_data="rate_star_1"),
+                InlineKeyboardButton("⭐⭐ 2", callback_data="rate_star_2"),
+                InlineKeyboardButton("⭐⭐⭐ 3", callback_data="rate_star_3"),
+            ],
+            [
+                InlineKeyboardButton("⭐⭐⭐⭐ 4", callback_data="rate_star_4"),
+                InlineKeyboardButton("⭐⭐⭐⭐⭐ 5", callback_data="rate_star_5"),
+            ],
+            [
+                InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data="cb_donate"),
+                InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close"),
+            ],
+        ])
+        await client.send_message(
+            chat_id=chat_id,
+            text=(
+                "<b>⭐ ʀᴀᴛᴇ ʏᴏᴜʀ ᴇxᴘᴇʀɪᴇɴᴄᴇ!</b>\n\n"
+                "ʜᴏᴡ ᴡᴀs ᴛʜᴇ sᴘᴇᴇᴅ &amp; ǫᴜᴀʟɪᴛʏ? ᴛᴀᴘ ᴀ ʀᴀᴛɪɴɢ ʙᴇʟᴏᴡ:"
+            ),
+            reply_markup=markup,
+        )
+    except Exception:
+        pass
+
+
+# ==================== 1. TIMELINE SAMPLE VIDEO ====================
+
+@Client.on_callback_query(filters.regex(r"^pub_sample_(\d+)$"))
+async def pub_sample_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        f_id = int(query.matches[0].group(1))
+        file_msg = await _resolve_file_msg(client, query.message.chat.id, user_id, f_id)
+        if not file_msg:
+            return await query.answer("❌ Media file expired or not found. Please resend it.", show_alert=True)
+
+        dur = _get_msg_duration(file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        USER_STATE[user_id] = "waiting_sample_range"
+        TOOL_CTX[user_id] = {"file_msg_id": f_id, "chat_id": query.message.chat.id, "duration": dur}
+
+        await query.message.reply_text(
+            "<b>🎬 sᴀᴍᴘʟᴇ ᴠɪᴅᴇᴏ (ᴏʀɪɢɪɴᴀʟ ǫᴜᴀʟɪᴛʏ)</b>\n\n"
+            f"▸ <b>⏱ ᴛᴏᴛᴀʟ ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur_str}</code>\n\n"
+            "sᴇɴᴅ ᴛʜᴇ <b>sᴛᴀʀᴛ &amp; ᴇɴᴅ ᴛɪᴍᴇ</b> ᴏʀ <b>sᴛᴀʀᴛ + ᴅᴜʀᴀᴛɪᴏɴ</b>:\n"
+            "• <code>00:10:00 - 00:10:30</code>\n"
+            "• <code>00:10:00 30s</code>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+            **safe_reply_params(query.message.id),
+        )
+        await query.answer()
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Error: {e}", show_alert=True)
+
+
+# ==================== 2. TIMELINE SCREENSHOTS ====================
+
+@Client.on_callback_query(filters.regex(r"^pub_ss_(\d+)$"))
+async def pub_ss_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        f_id = int(query.matches[0].group(1))
+        file_msg = await _resolve_file_msg(client, query.message.chat.id, user_id, f_id)
+        if not file_msg:
+            return await query.answer("❌ Media file expired or not found. Please resend it.", show_alert=True)
+
+        dur = _get_msg_duration(file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        USER_STATE[user_id] = "waiting_ss_times"
+        TOOL_CTX[user_id] = {"file_msg_id": f_id, "chat_id": query.message.chat.id, "duration": dur}
+
+        await query.message.reply_text(
+            "<b>📸 ʜᴅ sᴄʀᴇᴇɴsʜᴏᴛs (ᴏʀɪɢɪɴᴀʟ ʀᴇsᴏʟᴜᴛɪᴏɴ)</b>\n\n"
+            f"▸ <b>⏱ ᴛᴏᴛᴀʟ ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur_str}</code>\n\n"
+            "sᴇɴᴅ ᴄᴏᴍᴍᴀ-sᴇᴘᴀʀᴀᴛᴇᴅ ᴛɪᴍᴇsᴛᴀᴍᴘs (ᴍᴀx 10):\n"
+            "• <code>00:05:00, 00:25:00, 01:10:00</code>\n\n"
+            "<i>ᴏʀ ᴛᴀᴘ 🎲 ᴀᴜᴛᴏ ʙᴇʟᴏᴡ ꜰᴏʀ 5 ᴇᴠᴇɴʟʏ sᴘᴀᴄᴇᴅ ꜰʀᴀᴍᴇs:</i>",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🎲 Aᴜᴛᴏ (5 Eᴠᴇɴʟʏ Sᴘᴀᴄᴇᴅ)", callback_data=f"pub_ss_auto_{f_id}")],
+                [InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")],
+            ]),
+            **safe_reply_params(query.message.id),
+        )
+        await query.answer()
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Error: {e}", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^pub_ss_auto_(\d+)$"))
+async def pub_ss_auto_cb(client: Client, query: CallbackQuery):
+    user_id = query.from_user.id
+    USER_STATE.pop(user_id, None)
+    f_id = int(query.matches[0].group(1))
+    await query.answer("📸 Extracting 5 evenly spaced HD screenshots...")
+    await _run_screenshots_task(client, query.message, user_id, f_id, timestamps=None)
+
+
+# ==================== 3. FREEZE-FREE WATERMARK (QUOTA ENFORCED) ====================
+
+@Client.on_callback_query(filters.regex(r"^pub_wm_(\d+)$"))
+async def pub_wm_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        is_owner = user_id in Config.ADMIN
+        f_id = int(query.matches[0].group(1))
+        file_msg = await _resolve_file_msg(client, query.message.chat.id, user_id, f_id)
+        if not file_msg:
+            return await query.answer("❌ Media file expired or not found. Please resend it.", show_alert=True)
+
+        used_sec = await db.get_wm_used_seconds(user_id)
+        remaining_sec = max(0, WM_LIFETIME_LIMIT_SEC - used_sec)
+        if not is_owner and remaining_sec <= 0:
+            await query.message.reply_text(
+                "⛔ <b>ᴡᴀᴛᴇʀᴍᴀʀᴋ ǫᴜᴏᴛᴀ ᴇxʜᴀᴜsᴛᴇᴅ (5ᴍ 00s / 5ᴍ 00s)</b>\n\n"
+                "ʏᴏᴜ ʜᴀᴠᴇ ʀᴇᴀᴄʜᴇᴅ ᴛʜᴇ 5-ᴍɪɴᴜᴛᴇ ʟɪꜰᴇᴛɪᴍᴇ ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ ʟɪᴍɪᴛ.\n"
+                "💝 <i>sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴛᴏ ʜᴇʟᴘ ᴜɴʟᴏᴄᴋ ᴍᴏʀᴇ ᴄᴀᴘᴀᴄɪᴛʏ!</i>",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data=f"donate_from_file:{f_id}")],
+                    [InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close")],
+                ]),
+            )
+            return await query.answer("Quota reached (5m/5m)", show_alert=True)
+
+        dur = _get_msg_duration(file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        max_clip = WM_PER_CLIP_LIMIT_SEC if is_owner else min(WM_PER_CLIP_LIMIT_SEC, remaining_sec)
+        quota_line = (
+            "▸ <b>⏱ ǫᴜᴏᴛᴀ :</b> <code>Unlimited (Owner)</code>\n"
+            if is_owner
+            else f"▸ <b>⏱ ʀᴇᴍᴀɪɴɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋ ǫᴜᴏᴛᴀ :</b> <code>{_fmt_mmss(remaining_sec)} / 5ᴍ 00s</code>\n"
+        )
+
+        USER_STATE[user_id] = "waiting_clip_wm_range"
+        TOOL_CTX[user_id] = {
+            "file_msg_id": f_id,
+            "chat_id": query.message.chat.id,
+            "duration": dur,
+            "max_clip": max_clip,
+        }
+
+        await query.message.reply_text(
+            "<b>💧 ꜰʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ</b>\n\n"
+            f"▸ <b>⏱ ᴛᴏᴛᴀʟ ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur_str}</code>\n"
+            f"{quota_line}"
+            f"▸ <b>📏 ᴍᴀx ᴄʟɪᴘ ᴘᴇʀ ᴠɪᴅᴇᴏ :</b> <code>{max_clip}s</code>\n\n"
+            "sᴇɴᴅ ᴛʜᴇ <b>ᴛɪᴍᴇʟɪɴᴇ ᴛᴏ ᴡᴀᴛᴇʀᴍᴀʀᴋ</b>:\n"
+            "• <code>00:01:00 - 00:01:45</code>\n"
+            "• <code>00:01:00 30s</code>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+            **safe_reply_params(query.message.id),
+        )
+        await query.answer()
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Error: {e}", show_alert=True)
+
+
+# ==================== 4. FILE & VIDEO INFO EXTRACTOR ====================
+
+@Client.on_callback_query(filters.regex(r"^pub_mediainfo_(\d+)$"))
+async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
+    user_id = query.from_user.id
+    f_id = int(query.matches[0].group(1))
+    file_msg = await _resolve_file_msg(client, query.message.chat.id, user_id, f_id)
+    if not file_msg:
+        return await query.answer("❌ Media file expired or not found. Please resend it.", show_alert=True)
+
+    media = file_msg.document or file_msg.video or file_msg.audio
+    filename = getattr(media, "file_name", None) or "media.mkv"
+    file_size = getattr(media, "file_size", 0) or 0
+
+    user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
+    if ACTIVE_USER_TASKS.get(user_id, 0) >= 2 and user_id not in Config.ADMIN:
+        return await query.answer("⚠️ Please wait for your active task to finish.", show_alert=True)
+
+    await query.answer("📊 Extracting MediaInfo...")
+    ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
+    ms = await query.message.reply_text("<b>📊 ᴇxᴛʀᴀᴄᴛɪɴɢ ꜰɪʟᴇ &amp; ᴠɪᴅᴇᴏ ɪɴꜰᴏ... ⏳</b>")
+    work_dir = get_optimal_work_dir(user_id, file_size)
+    ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
+    input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
+
+    try:
+        ok = await _download_with_fallback(client, file_msg, input_path, ms, "<b>📊 ʀᴇᴀᴅɪɴɢ ᴍᴇᴅɪᴀ ʜᴇᴀᴅᴇʀs... 📥</b>", user_tier)
+        if not ok:
+            return await ms.edit("❌ <b>Failed to download file for MediaInfo inspection.</b>")
+
+        summary, raw_txt = await extract_mediainfo(input_path, filename, file_size)
+        MEDIAINFO_CACHE[user_id] = {"filename": filename, "raw_txt": raw_txt}
+
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("📄 Exᴘᴏʀᴛ Fᴜʟʟ .ᴛxᴛ", callback_data=f"mediainfo_txt_{f_id}")],
+            [
+                InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
+                InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close"),
+            ],
+        ])
+        await edit_message_content(ms, summary, reply_markup=markup)
+        await send_rating_prompt(client, user_id)
+    except Exception as e:
+        traceback.print_exc()
+        await ms.edit(f"❌ <b>MediaInfo Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+    finally:
+        ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
+        ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
+        if os.path.exists(work_dir):
+            shutil.rmtree(work_dir, ignore_errors=True)
+        _cleanup_memory(client, getattr(client, "app_4gb", None) or app_4gb)
+
+
+@Client.on_callback_query(filters.regex(r"^mediainfo_txt_(\d+)$"))
+async def mediainfo_txt_cb(client: Client, query: CallbackQuery):
+    user_id = query.from_user.id
+    cached = MEDIAINFO_CACHE.get(user_id)
+    if not cached:
+        return await query.answer("⚠️ MediaInfo report expired. Please tap File & Video Info again.", show_alert=True)
+
+    tmp_dir = get_optimal_work_dir(user_id, 1024 * 1024)
+    os.makedirs(tmp_dir, exist_ok=True)
+    base = os.path.splitext(cached["filename"])[0]
+    txt_path = os.path.join(tmp_dir, f"{base}_MediaInfo.txt")
+    try:
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write(cached["raw_txt"])
+        await client.send_document(
+            chat_id=user_id,
+            document=txt_path,
+            caption=f"📄 <b>Full MediaInfo Report</b>\n📁 <code>{html.escape(cached['filename'])}</code>\n\n⚡ @Nex_bots",
+        )
+        await query.answer("📄 MediaInfo .txt exported!")
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Export failed: {e}", show_alert=True)
+    finally:
+        if os.path.exists(tmp_dir):
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ==================== 5. RATINGS & FEEDBACK ====================
+
+@Client.on_callback_query(filters.regex(r"^rate_open:(\d+)$"))
+async def rate_open_cb(client: Client, query: CallbackQuery):
+    await send_rating_prompt(client, query.message.chat.id)
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^rate_star_([1-5])$"))
+async def rate_star_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        rating = int(query.matches[0].group(1))
+        FEEDBACK_CTX[user_id] = {"rating": rating}
+        USER_STATE[user_id] = "waiting_feedback_text"
+        await edit_message_content(
+            query.message,
+            f"<b>⭐ ᴛʜᴀɴᴋ ʏᴏᴜ ꜰᴏʀ ʏᴏᴜʀ {'⭐' * rating} ({rating}/5) ʀᴀᴛɪɴɢ!</b>\n\n"
+            "ᴡᴏᴜʟᴅ ʏᴏᴜ ʟɪᴋᴇ ᴛᴏ sʜᴀʀᴇ ᴀ sʜᴏʀᴛ ꜰᴇᴇᴅʙᴀᴄᴋ ᴍᴇssᴀɢᴇ? (ᴏᴘᴛɪᴏɴᴀʟ)",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("⏭ Sᴋɪᴘ", callback_data=f"rate_skip_{rating}"),
+                    InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input"),
+                ]
+            ]),
+        )
+        await query.answer(f"Rated {rating}/5 ⭐")
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Error: {e}", show_alert=True)
+
+
+async def _notify_feedback(client: Client, user, rating: int, comment: str):
+    await db.save_feedback(user.id, user.first_name, rating, comment)
+    alert = (
+        "⭐ <b>New User Rating &amp; Feedback!</b>\n\n"
+        f"👤 <b>User:</b> {user.mention} (<code>{user.id}</code>)\n"
+        f"⭐ <b>Rating:</b> {'⭐' * rating} (<code>{rating}/5</code>)\n"
+        f"💬 <b>Feedback:</b> {html.escape(comment) if comment else '<i>No written comment</i>'}\n\n"
+        "⚡ @Nex_bots"
+    )
+    targets = set()
+    if Config.LOG_CHANNEL and Config.LOG_CHANNEL != 0:
+        targets.add(Config.LOG_CHANNEL)
+    if getattr(Config, "OWNER_ID", None):
+        targets.add(Config.OWNER_ID)
+    for tgt in targets:
+        try:
+            await client.send_message(tgt, alert)
+        except Exception:
+            pass
+
+
+@Client.on_callback_query(filters.regex(r"^rate_skip_([1-5])$"))
+async def rate_skip_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        rating = int(query.matches[0].group(1))
+        USER_STATE.pop(user_id, None)
+        FEEDBACK_CTX.pop(user_id, None)
+        await _notify_feedback(client, query.from_user, rating, "")
+        await edit_message_content(
+            query.message,
+            f"✅ <b>ᴛʜᴀɴᴋ ʏᴏᴜ! ʏᴏᴜʀ {rating}/5 ⭐ ʀᴀᴛɪɴɢ ʜᴀs ʙᴇᴇɴ ʀᴇᴄᴏʀᴅᴇᴅ.</b>\n\n⚡ @Nex_bots",
+        )
+        await query.answer("Feedback saved! ❤️")
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Error: {e}", show_alert=True)
+
+
+# ==================== 6. INTERACTIVE INPUT ROUTER (GROUP 0) ====================
+
+_TOOL_STATES = {
+    "waiting_sample_range",
+    "waiting_ss_times",
+    "waiting_clip_wm_range",
+    "waiting_feedback_text",
+}
+
+
+@Client.on_message(
+    filters.private
+    & filters.text
+    & filters.create(lambda _, __, m: bool(m.from_user and USER_STATE.get(m.from_user.id) in _TOOL_STATES)),
+    group=0,
+)
+async def tools_state_input_handler(client: Client, message: Message):
+    user_id = message.from_user.id
+    text_val = (message.text or "").strip()
+    if text_val.startswith("/"):
+        USER_STATE.pop(user_id, None)
+        TOOL_CTX.pop(user_id, None)
+        FEEDBACK_CTX.pop(user_id, None)
+        return await message.continue_propagation()
+
+    state = USER_STATE.get(user_id)
+    try:
+        if state == "waiting_feedback_text":
+            USER_STATE.pop(user_id, None)
+            ctx = FEEDBACK_CTX.pop(user_id, {}) or {}
+            rating = int(ctx.get("rating", 5))
+            await _notify_feedback(client, message.from_user, rating, text_val)
+            return await message.reply_text(
+                f"✅ <b>ᴛʜᴀɴᴋ ʏᴏᴜ! ʏᴏᴜʀ {rating}/5 ⭐ ʀᴀᴛɪɴɢ &amp; ꜰᴇᴇᴅʙᴀᴄᴋ ʜᴀᴠᴇ ʙᴇᴇɴ sᴇɴᴛ.</b>\n\n⚡ @Nex_bots",
+                **safe_reply_params(message.id),
+            )
+
+        ctx = TOOL_CTX.get(user_id) or {}
+        f_id = int(ctx.get("file_msg_id") or 0)
+        known_dur = int(ctx.get("duration") or 0)
+
+        if state == "waiting_sample_range":
+            parsed = parse_time_range(text_val)
+            if not parsed:
+                return await message.reply_text(
+                    "❌ <b>Invalid time format!</b>\nUse <code>00:10:00 - 00:10:30</code> or <code>00:10:00 30s</code>.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            start_sec, end_sec = parsed
+            if start_sec < 0 or end_sec <= start_sec:
+                return await message.reply_text(
+                    "❌ <b>End time must be greater than start time!</b>",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            if known_dur > 0 and end_sec > known_dur:
+                return await message.reply_text(
+                    f"❌ <b>Out of bounds!</b> Video duration is <code>{format_hhmmss(known_dur)}</code>.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            USER_STATE.pop(user_id, None)
+            TOOL_CTX.pop(user_id, None)
+            return await _run_sample_range_task(client, message, user_id, f_id, start_sec, end_sec)
+
+        if state == "waiting_ss_times":
+            tokens = [t.strip() for t in re.split(r"[,\s]+", text_val) if t.strip()]
+            timestamps = []
+            for tok in tokens[:10]:
+                ts = parse_ts_to_seconds(tok)
+                if ts is None or ts < 0 or (known_dur > 0 and ts > known_dur):
+                    return await message.reply_text(
+                        f"❌ <b>Invalid or out-of-bounds timestamp:</b> <code>{html.escape(tok)}</code>\n"
+                        f"Total duration: <code>{format_hhmmss(known_dur) if known_dur else 'Unknown'}</code>.",
+                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                    )
+                timestamps.append(ts)
+            if not timestamps:
+                return await message.reply_text(
+                    "❌ <b>Please enter at least one valid timestamp</b> (e.g., <code>00:05:00, 00:25:00</code>).",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            USER_STATE.pop(user_id, None)
+            TOOL_CTX.pop(user_id, None)
+            return await _run_screenshots_task(client, message, user_id, f_id, timestamps=timestamps)
+
+        if state == "waiting_clip_wm_range":
+            parsed = parse_time_range(text_val)
+            if not parsed:
+                return await message.reply_text(
+                    "❌ <b>Invalid time format!</b>\nUse <code>00:01:00 - 00:01:45</code> or <code>00:01:00 30s</code>.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            start_sec, end_sec = parsed
+            clip_dur = end_sec - start_sec
+            is_owner = user_id in Config.ADMIN
+            max_clip = int(ctx.get("max_clip") or WM_PER_CLIP_LIMIT_SEC)
+            if start_sec < 0 or clip_dur <= 0:
+                return await message.reply_text(
+                    "❌ <b>End time must be greater than start time!</b>",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            if not is_owner and clip_dur > max_clip:
+                return await message.reply_text(
+                    f"❌ <b>Clip exceeds your allowed limit of {max_clip}s!</b>\n"
+                    f"You requested <code>{int(clip_dur)}s</code>. Please select a shorter range.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            if known_dur > 0 and end_sec > known_dur:
+                return await message.reply_text(
+                    f"❌ <b>Out of bounds!</b> Video duration is <code>{format_hhmmss(known_dur)}</code>.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
+                )
+            USER_STATE.pop(user_id, None)
+            TOOL_CTX.pop(user_id, None)
+            return await _run_clip_watermark_task(client, message, user_id, f_id, start_sec, clip_dur)
+    except Exception as e:
+        traceback.print_exc()
+        USER_STATE.pop(user_id, None)
+        await message.reply_text(f"❌ <b>Input Error:</b> <code>{html.escape(str(e)[:200])}</code>")
+
+
+# ==================== TASK RUNNERS (GUARANTEED CLEANUP) ====================
+
+async def _run_sample_range_task(client: Client, reply_target: Message, user_id: int, f_id: int, start_sec: float, end_sec: float):
+    file_msg = await _resolve_file_msg(client, reply_target.chat.id, user_id, f_id)
+    if not file_msg:
+        return await reply_target.reply_text("❌ <b>Media message not found. Please resend the file.</b>")
+
+    media = file_msg.document or file_msg.video
+    filename = getattr(media, "file_name", None) or "video.mkv"
+    file_size = getattr(media, "file_size", 0) or 0
+    user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
+
+    ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
+    ms = await reply_target.reply_text("<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ sᴀᴍᴘʟᴇ... 📥</b>")
+    work_dir = get_optimal_work_dir(user_id, file_size)
+    ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
+    input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
+    base_name, _ = os.path.splitext(filename)
+    sample_path = os.path.join(work_dir, f"sample_{base_name}.mkv")
+
+    try:
+        if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴀᴍᴘʟᴇ... 📥</b>", user_tier):
+            return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+
+        actual_dur, _, _ = await get_video_duration_and_dims(input_path)
+        if actual_dur > 0 and end_sec > actual_dur:
+            return await ms.edit(f"❌ <b>Requested end ({format_hhmmss(end_sec)}) exceeds video duration ({format_hhmmss(actual_dur)}).</b>")
+
+        await ms.edit(f"<b>🎬 ᴄᴜᴛᴛɪɴɢ sᴀᴍᴘʟᴇ ({format_hhmmss(start_sec)} - {format_hhmmss(end_sec)})... ⚡</b>")
+        ok, err_msg = await generate_sample_range(input_path, sample_path, start_sec, end_sec)
+        if not ok:
+            return await ms.edit(f"❌ <b>Sample extraction failed:</b> <code>{html.escape(err_msg)}</code>")
+
+        await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ sᴀᴍᴘʟᴇ...</b>")
+        s_dur, s_w, s_h = await get_video_duration_and_dims(sample_path)
+        await client.send_video(
+            chat_id=user_id,
+            video=sample_path,
+            caption=(
+                f"🎬 <b>Original-Quality Sample</b>\n"
+                f"⏱ <code>{format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}</code>\n"
+                f"📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots"
+            ),
+            duration=s_dur or int(end_sec - start_sec),
+            width=s_w or 1280,
+            height=s_h or 720,
+            supports_streaming=True,
+            progress=progress_for_pyrogram,
+            progress_args=("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ sᴀᴍᴘʟᴇ...</b>", ms, time.time(), client, user_tier),
+        )
+        try:
+            await ms.delete()
+        except Exception:
+            pass
+        try:
+            await db.increment_stat(user_id, "total_samples_generated", 1)
+        except Exception:
+            pass
+        await send_rating_prompt(client, user_id)
+    except Exception as e:
+        traceback.print_exc()
+        await ms.edit(f"❌ <b>Sample Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+    finally:
+        ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
+        ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
+        if os.path.exists(work_dir):
+            shutil.rmtree(work_dir, ignore_errors=True)
+        _cleanup_memory(client, getattr(client, "app_4gb", None) or app_4gb)
+
+
+async def _run_screenshots_task(client: Client, reply_target: Message, user_id: int, f_id: int, timestamps: Optional[List[float]]):
+    file_msg = await _resolve_file_msg(client, reply_target.chat.id, user_id, f_id)
+    if not file_msg:
+        return await reply_target.reply_text("❌ <b>Media message not found. Please resend the file.</b>")
+
+    media = file_msg.document or file_msg.video
+    filename = getattr(media, "file_name", None) or "video.mkv"
+    file_size = getattr(media, "file_size", 0) or 0
+    user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
+
+    ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
+    ms = await reply_target.reply_text("<b>📸 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ʜᴅ sᴄʀᴇᴇɴsʜᴏᴛs... 📥</b>")
+    work_dir = get_optimal_work_dir(user_id, file_size)
+    ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
+    input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
+    ss_dir = os.path.join(work_dir, "screenshots")
+
+    try:
+        if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>📸 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴄʀᴇᴇɴsʜᴏᴛs... 📥</b>", user_tier):
+            return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+
+        actual_dur, _, _ = await get_video_duration_and_dims(input_path)
+        dur = actual_dur or 300
+        if not timestamps:
+            step = dur / 6.0
+            timestamps = [round(step * i, 2) for i in range(1, 6)]
+        else:
+            timestamps = [ts for ts in timestamps if 0 <= ts <= dur]
+            if not timestamps:
+                return await ms.edit(f"❌ <b>All timestamps exceed video duration ({format_hhmmss(dur)}).</b>")
+
+        await ms.edit(f"<b>📸 ᴇxᴛʀᴀᴄᴛɪɴɢ {len(timestamps)} ᴏʀɪɢɪɴᴀʟ-ʀᴇs sᴄʀᴇᴇɴsʜᴏᴛ(s)... ⚡</b>")
+        shots = await generate_screenshots_at_timestamps(input_path, ss_dir, timestamps)
+        if not shots:
+            return await ms.edit("❌ <b>Failed to extract screenshots.</b>")
+
+        await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ sᴄʀᴇᴇɴsʜᴏᴛs...</b>")
+        media_group = []
+        for idx, shot in enumerate(shots):
+            cap = f"📸 <b>HD Screenshots ({len(shots)} Frames)</b>\n📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots" if idx == 0 else ""
+            media_group.append(InputMediaPhoto(shot, caption=cap))
+        await client.send_media_group(chat_id=user_id, media=media_group)
+        try:
+            await ms.delete()
+        except Exception:
+            pass
+        try:
+            await db.increment_stat(user_id, "total_screenshots_generated", len(shots))
+        except Exception:
+            pass
+        await send_rating_prompt(client, user_id)
+    except Exception as e:
+        traceback.print_exc()
+        await ms.edit(f"❌ <b>Screenshots Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+    finally:
+        ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
+        ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
+        if os.path.exists(work_dir):
+            shutil.rmtree(work_dir, ignore_errors=True)
+        _cleanup_memory(client, getattr(client, "app_4gb", None) or app_4gb)
+
+
+async def _run_clip_watermark_task(client: Client, reply_target: Message, user_id: int, f_id: int, start_sec: float, clip_dur: float):
+    is_owner = user_id in Config.ADMIN
+    if not is_owner:
+        used_sec = await db.get_wm_used_seconds(user_id)
+        remaining = max(0, WM_LIFETIME_LIMIT_SEC - used_sec)
+        if clip_dur > remaining or clip_dur > WM_PER_CLIP_LIMIT_SEC:
+            return await reply_target.reply_text("❌ <b>Watermark quota exceeded!</b>")
+
+    file_msg = await _resolve_file_msg(client, reply_target.chat.id, user_id, f_id)
+    if not file_msg:
+        return await reply_target.reply_text("❌ <b>Media message not found. Please resend the file.</b>")
+
+    media = file_msg.document or file_msg.video
+    filename = getattr(media, "file_name", None) or "video.mkv"
+    file_size = getattr(media, "file_size", 0) or 0
+    user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
+
+    ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
+    ms = await reply_target.reply_text("<b>💧 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴠɪᴅᴇᴏ ꜰᴏʀ ꜰʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ... 📥</b>")
+    work_dir = get_optimal_work_dir(user_id, file_size)
+    ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
+    input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
+    base_name, _ = os.path.splitext(filename)
+    out_path = os.path.join(work_dir, f"wm_{base_name}.mp4")
+    logo_path = None
+
+    try:
+        if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>💧 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ᴡᴀᴛᴇʀᴍᴀʀᴋ... 📥</b>", user_tier):
+            return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+
+        actual_dur, _, _ = await get_video_duration_and_dims(input_path)
+        if actual_dur > 0 and (start_sec + clip_dur) > actual_dur:
+            return await ms.edit(f"❌ <b>Requested range exceeds video duration ({format_hhmmss(actual_dur)}).</b>")
+
+        wm_info = await db.get_watermark(user_id)
+        wm_type = wm_info.get("type", "text")
+        wm_text = wm_info.get("text") or "@Nex_bots"
+        if wm_type == "image" and wm_info.get("image_id"):
+            logo_target = os.path.join(work_dir, "wm_logo.png")
+            try:
+                dl_logo = await client.download_media(wm_info.get("image_id"), file_name=logo_target)
+                if dl_logo and os.path.exists(dl_logo):
+                    logo_path = dl_logo
+            except Exception:
+                wm_type = "text"
+        else:
+            wm_type = "text"
+
+        await ms.edit(
+            f"<b>💧 ʙᴜʀɴɪɴɢ ꜰʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ ({int(clip_dur)}s)... ⚡</b>\n\n"
+            "<i>Single-pass CFR encoding for 100% smooth playback...</i>"
+        )
+        ok, err_msg = await apply_clip_watermark(
+            input_path=input_path,
+            output_path=out_path,
+            start_sec=start_sec,
+            dur_sec=clip_dur,
+            text=wm_text,
+            wm_type=wm_type,
+            image_path=logo_path,
+            position=wm_info.get("position", "top_left"),
+            opacity=wm_info.get("opacity", 0.78),
+            color=wm_info.get("color", "white"),
+        )
+        if not ok:
+            return await ms.edit(f"❌ <b>Watermark failed:</b> <code>{html.escape(err_msg)}</code>")
+
+        if not is_owner:
+            new_used = await db.add_wm_used_seconds(user_id, int(round(clip_dur)))
+            rem_after = max(0, WM_LIFETIME_LIMIT_SEC - new_used)
+            quota_cap = f"\n⏱ <b>Remaining Quota:</b> <code>{_fmt_mmss(rem_after)} / 5ᴍ 00s</code>"
+        else:
+            quota_cap = ""
+
+        await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>")
+        s_dur, s_w, s_h = await get_video_duration_and_dims(out_path)
+        await client.send_video(
+            chat_id=user_id,
+            video=out_path,
+            caption=(
+                f"💧 <b>Watermarked Clip ({int(round(clip_dur))}s)</b>\n"
+                f"⏱ <code>{format_hhmmss(start_sec)} - {format_hhmmss(start_sec + clip_dur)}</code>"
+                f"{quota_cap}\n\n⚡ @Nex_bots"
+            ),
+            duration=s_dur or int(round(clip_dur)),
+            width=s_w or 1280,
+            height=s_h or 720,
+            supports_streaming=True,
+            progress=progress_for_pyrogram,
+            progress_args=("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>", ms, time.time(), client, user_tier),
+        )
+        try:
+            await ms.delete()
+        except Exception:
+            pass
+        try:
+            await db.increment_stat(user_id, "total_watermarks_applied", 1)
+        except Exception:
+            pass
+        await send_rating_prompt(client, user_id)
+    except Exception as e:
+        traceback.print_exc()
+        await ms.edit(f"❌ <b>Watermark Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+    finally:
+        ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
+        ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
+        if os.path.exists(work_dir):
+            shutil.rmtree(work_dir, ignore_errors=True)
+        _cleanup_memory(client, getattr(client, "app_4gb", None) or app_4gb)

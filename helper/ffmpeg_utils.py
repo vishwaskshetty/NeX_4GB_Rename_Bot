@@ -1173,3 +1173,316 @@ async def generate_screenshot_grid(input_path: str, output_path: str, total_dura
         return False
 
 
+def format_hhmmss(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    h = sec // 3600
+    m = (sec % 3600) // 60
+    s = sec % 60
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+async def apply_clip_watermark(
+    input_path: str,
+    output_path: str,
+    start_sec: float,
+    dur_sec: float,
+    text: str = "",
+    wm_type: str = "text",
+    image_path: str = None,
+    position: str = "top_left",
+    opacity: float = 0.78,
+    color: str = "white",
+) -> Tuple[bool, str]:
+    """
+    Freeze-Free Single-Pass Clip Watermark:
+    Extracts and re-encodes the entire selected clip in a single continuous pass
+    with CFR, yuv420p, and AAC audio — zero splicing or concatenation.
+    """
+    details = await get_video_stream_details(input_path)
+    src_fps = details.get("r_frame_rate") or "24/1"
+    vid_w = details.get("width") or 1280
+
+    norm_pos = str(position).lower().strip() if position else "top_left"
+    pos_coords_img = {
+        "top_left": "x=W*0.03:y=H*0.04",
+        "top_right": "x=W-w-W*0.03:y=H*0.04",
+        "center": "x=(W-w)/2:y=(H-h)/2",
+        "bottom_left": "x=W*0.03:y=H-h-H*0.04",
+        "bottom_right": "x=W-w-W*0.03:y=H-h-H*0.04",
+    }
+    coords_img = pos_coords_img.get(norm_pos, "x=W*0.03:y=H*0.04")
+
+    pos_coords_text = {
+        "top_left": "x=w*0.03:y=h*0.04",
+        "top_right": "x=w-tw-w*0.03:y=h*0.04",
+        "center": "x=(w-tw)/2:y=(h-th)/2",
+        "bottom_left": "x=w*0.03:y=h-th-h*0.04",
+        "bottom_right": "x=w-tw-w*0.03:y=h-th-h*0.04",
+    }
+    coords_txt = pos_coords_text.get(norm_pos, "x=w*0.03:y=h*0.04")
+    op = max(0.1, min(1.0, float(opacity if opacity is not None else 0.78)))
+    is_img = bool(wm_type == "image" and image_path and os.path.exists(image_path) and os.path.getsize(image_path) > 0)
+
+    wm_ready_path = None
+    try:
+        if is_img:
+            wm_ready_path = os.path.join(os.path.dirname(output_path), f"clip_wm_{int(time.time()*1000)}.png")
+            try:
+                with Image.open(image_path) as img:
+                    img = img.convert("RGBA")
+                    orig_w, orig_h = img.size
+                    target_w = max(16, int(vid_w * 0.11))
+                    scale = target_w / float(orig_w) if orig_w > 0 else 1.0
+                    target_h = max(16, int(round(orig_h * scale)))
+                    resized = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                    r, g, b, a = resized.split()
+                    a = a.point(lambda p: int(p * op))
+                    resized.putalpha(a)
+                    resized.save(wm_ready_path, "PNG")
+            except Exception as err:
+                logger.error(f"Clip WM logo pre-scale error: {err}")
+                wm_ready_path = image_path
+
+            cmd = [
+                "ffmpeg", "-y",
+                "-ss", f"{float(start_sec):.3f}",
+                "-t", f"{float(dur_sec):.3f}",
+                "-i", input_path,
+                "-i", wm_ready_path,
+                "-filter_complex", f"[0:v][1:v]overlay={coords_img}:shortest=1:format=auto[outv]",
+                "-map", "[outv]",
+                "-map", "0:a?",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-crf", "23",
+                "-pix_fmt", "yuv420p",
+                "-r", str(src_fps),
+                "-vsync", "cfr",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-movflags", "+faststart",
+                output_path,
+            ]
+        else:
+            font_candidates = [
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+                "C:/Windows/Fonts/arialbd.ttf",
+                "C:/Windows/Fonts/arial.ttf",
+            ]
+            font_file = None
+            for fc in font_candidates:
+                if os.path.exists(fc):
+                    font_file = fc.replace("\\", "/").replace(":", "\\:")
+                    break
+            font_clause = f"fontfile='{font_file}':" if font_file else ""
+            text_content = str(text or "").strip() or "@Nex_bots"
+            safe_text = text_content.replace("\\", "\\\\").replace("'", "'\\\\''").replace(":", "\\:").replace("%", "\\%")
+            font_color = str(color).lower() if str(color).lower() in ("white", "yellow", "cyan", "red", "green") else "white"
+            vf_filter = (
+                f"drawtext={font_clause}text='{safe_text}':fontcolor={font_color}@{op:.2f}:"
+                f"fontsize=h*0.04:shadowcolor=black@0.6:shadowx=2:shadowy=2:{coords_txt}"
+            )
+            cmd = [
+                "ffmpeg", "-y",
+                "-ss", f"{float(start_sec):.3f}",
+                "-t", f"{float(dur_sec):.3f}",
+                "-i", input_path,
+                "-vf", vf_filter,
+                "-map", "0:v:0",
+                "-map", "0:a?",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-crf", "23",
+                "-pix_fmt", "yuv420p",
+                "-r", str(src_fps),
+                "-vsync", "cfr",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-movflags", "+faststart",
+                output_path,
+            ]
+
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err_bytes = await proc.communicate()
+        err_text = err_bytes.decode("utf-8", errors="ignore") if err_bytes else ""
+        if proc.returncode != 0:
+            print(f"❌ [CLIP WM] FFmpeg failed ({proc.returncode}):\n{err_text[-800:]}", flush=True)
+            return False, err_text[-400:]
+        ok = os.path.exists(output_path) and os.path.getsize(output_path) > 0
+        return ok, "" if ok else "Empty output file produced"
+    except Exception as e:
+        traceback.print_exc()
+        return False, str(e)
+    finally:
+        if wm_ready_path and os.path.exists(wm_ready_path) and wm_ready_path != image_path:
+            try:
+                os.remove(wm_ready_path)
+            except Exception:
+                pass
+
+
+async def generate_sample_range(input_path: str, output_path: str, start_sec: float, end_sec: float) -> Tuple[bool, str]:
+    """
+    Exports a timeline sample clip in exact original quality with zero re-encoding.
+    """
+    cmd = [
+        "ffmpeg", "-y",
+        "-ss", f"{float(start_sec):.3f}",
+        "-to", f"{float(end_sec):.3f}",
+        "-i", input_path,
+        "-map", "0",
+        "-c", "copy",
+        "-avoid_negative_ts", "make_zero",
+        "-movflags", "+faststart",
+        output_path,
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err_bytes = await proc.communicate()
+        err_text = err_bytes.decode("utf-8", errors="ignore") if err_bytes else ""
+        if proc.returncode != 0:
+            print(f"❌ [SAMPLE RANGE] FFmpeg failed ({proc.returncode}):\n{err_text[-800:]}", flush=True)
+            return False, err_text[-400:]
+        ok = os.path.exists(output_path) and os.path.getsize(output_path) > 0
+        return ok, "" if ok else "Empty sample file produced"
+    except Exception as e:
+        traceback.print_exc()
+        return False, str(e)
+
+
+async def generate_screenshots_at_timestamps(input_path: str, output_dir: str, timestamps: List[float]) -> List[str]:
+    """
+    Extracts original-resolution PNG screenshots at specified timestamps asynchronously.
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    shots = []
+    for idx, ts in enumerate(timestamps, start=1):
+        out_png = os.path.join(output_dir, f"shot_{idx:02d}.png")
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", f"{float(ts):.3f}",
+            "-i", input_path,
+            "-frames:v", "1",
+            "-q:v", "1",
+            out_png,
+        ]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *_wrap_nice(cmd),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await proc.communicate()
+            if os.path.exists(out_png) and os.path.getsize(out_png) > 0:
+                shots.append(out_png)
+        except Exception as e:
+            print(f"Screenshot error at {ts}s: {e}", flush=True)
+    return shots
+
+
+async def extract_mediainfo(input_path: str, filename: str, file_size: int) -> Tuple[str, str]:
+    """
+    Runs ffprobe asynchronously and returns (unicode_small_caps_summary, raw_txt_report).
+    """
+    cmd = [
+        "ffprobe", "-v", "quiet",
+        "-print_format", "json",
+        "-show_format",
+        "-show_streams",
+        input_path,
+    ]
+    data = {}
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await proc.communicate()
+        if stdout:
+            data = json.loads(stdout.decode("utf-8", errors="ignore"))
+    except Exception as e:
+        print(f"extract_mediainfo ffprobe error: {e}", flush=True)
+
+    fmt = data.get("format", {}) or {}
+    streams = data.get("streams", []) or []
+
+    dur_sec = float(fmt.get("duration") or 0)
+    bitrate_bps = int(fmt.get("bit_rate") or 0)
+    bitrate_str = f"{bitrate_bps // 1000} kbps" if bitrate_bps > 0 else "Unknown"
+    container = str(fmt.get("format_long_name") or fmt.get("format_name") or "Unknown").split(",")[0]
+    size_mb = file_size / (1024 * 1024)
+    size_str = f"{size_mb / 1024:.2f} GB" if size_mb >= 1024 else f"{size_mb:.2f} MB"
+
+    v_lines = []
+    a_lines = []
+    s_lines = []
+
+    for idx, st in enumerate(streams):
+        stype = st.get("codec_type", "")
+        codec = str(st.get("codec_name", "unknown")).upper()
+        if stype == "video":
+            w = st.get("width", 0)
+            h = st.get("height", 0)
+            dar = st.get("display_aspect_ratio") or "N/A"
+            pix = str(st.get("pix_fmt") or "yuv420p")
+            fps_raw = str(st.get("r_frame_rate") or "0/1")
+            try:
+                n, d = fps_raw.split("/")
+                fps_val = f"{float(n)/float(d):.2f}" if float(d) else fps_raw
+            except Exception:
+                fps_val = fps_raw
+            is_10bit = "10" in pix or "12" in pix
+            bit_depth = "10-bit" if is_10bit else "8-bit"
+            ct = str(st.get("color_transfer") or "").lower()
+            hdr_tag = "HDR" if ct in ("smpte2084", "arib-std-b67") else "SDR"
+            v_lines.append(f"• {codec} | {w}×{h} ({dar}) | {fps_val} FPS | {bit_depth} ({pix}) | {hdr_tag}")
+        elif stype == "audio":
+            lang = (st.get("tags", {}) or {}).get("language", "und").upper()
+            ch = st.get("channels", 2)
+            ch_str = "5.1" if ch == 6 else ("7.1" if ch == 8 else ("2.0" if ch == 2 else f"{ch}ch"))
+            ab = int(st.get("bit_rate") or 0)
+            ab_str = f"{ab // 1000} kbps" if ab > 0 else "N/A"
+            a_lines.append(f"• [{lang}] {codec} | {ch_str} | {ab_str}")
+        elif stype == "subtitle":
+            lang = (st.get("tags", {}) or {}).get("language", "und").upper()
+            s_lines.append(f"• [{lang}] {codec}")
+
+    summary = (
+        "<b>📊 ꜰɪʟᴇ & ᴠɪᴅᴇᴏ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b>\n\n"
+        f"▸ <b>ꜰɪʟᴇ :</b> <code>{html.escape(filename)}</code>\n"
+        f"▸ <b>ꜱɪᴢᴇ :</b> <code>{size_str}</code> | <b>ꜰᴏʀᴍᴀᴛ :</b> <code>{html.escape(container)}</code>\n"
+        f"▸ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{format_hhmmss(dur_sec)}</code> | <b>ʙɪᴛʀᴀᴛᴇ :</b> <code>{bitrate_str}</code>\n\n"
+        f"<b>🎬 ᴠɪᴅᴇᴏ sᴛʀᴇᴀᴍs ({len(v_lines)}):</b>\n"
+        + ("\n".join(f"<code>{html.escape(x)}</code>" for x in v_lines) if v_lines else "<code>None</code>")
+        + f"\n\n<b>🔊 ᴀᴜᴅɪᴏ sᴛʀᴇᴀᴍs ({len(a_lines)}):</b>\n"
+        + ("\n".join(f"<code>{html.escape(x)}</code>" for x in a_lines[:8]) if a_lines else "<code>None</code>")
+        + f"\n\n<b>💬 sᴜʙᴛɪᴛʟᴇ sᴛʀᴇᴀᴍs ({len(s_lines)}):</b>\n"
+        + ("\n".join(f"<code>{html.escape(x)}</code>" for x in s_lines[:8]) if s_lines else "<code>None</code>")
+    )
+
+    raw_txt = (
+        f"NeX MediaInfo Report\n"
+        f"====================\n"
+        f"File: {filename}\n"
+        f"Size: {size_str} ({file_size} bytes)\n"
+        f"Container: {container}\n"
+        f"Duration: {format_hhmmss(dur_sec)} ({dur_sec:.2f}s)\n"
+        f"Bitrate: {bitrate_str}\n\n"
+        f"Video Streams ({len(v_lines)}):\n" + ("\n".join(v_lines) or "None") + "\n\n"
+        f"Audio Streams ({len(a_lines)}):\n" + ("\n".join(a_lines) or "None") + "\n\n"
+        f"Subtitle Streams ({len(s_lines)}):\n" + ("\n".join(s_lines) or "None") + "\n\n"
+        f"Raw ffprobe JSON:\n{json.dumps(data, indent=2)}\n"
+    )
+    return summary, raw_txt
+
+
