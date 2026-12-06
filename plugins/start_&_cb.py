@@ -54,9 +54,16 @@ ABOUT_TEXT_TOOLS = (
 
 
 async def build_start_view(user_id: int, user_mention: str):
-    bot_settings = await _safe(db.get_bot_settings(), default={})
+    bot_settings = await _safe(db.get_bot_settings(), default={}) or {}
     pub_rename_on = bool(bot_settings.get("public_rename_enabled", False))
+    show_ratings = bool(bot_settings.get("show_start_ratings", True))
     is_owner = (user_id in Config.ADMIN)
+
+    rating_line = ""
+    if show_ratings:
+        r_stats = await _safe(db.get_rating_stats(), default={"avg": 0.0, "count": 0}) or {"avg": 0.0, "count": 0}
+        if r_stats.get("count", 0) > 0:
+            rating_line = f"\n⭐ <b>Rᴀᴛɪɴɢ :</b> <code>{r_stats['avg']} / 5.0</code> ({r_stats['count']} Rᴇᴠɪᴇᴡs)"
 
     if pub_rename_on:
         text = (
@@ -67,8 +74,10 @@ async def build_start_view(user_id: int, user_mention: str):
             "▸ ⚡ 4GB+ Hɪɢʜ-Sᴘᴇᴇᴅ Rᴇɴᴀᴍɪɴɢ\n"
             "▸ 🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)\n"
             "▸ 📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)\n"
+            "▸ 🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ\n"
             "▸ 💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)\n"
-            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ\n\n"
+            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ"
+            f"{rating_line}\n\n"
             "📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!"
         )
     else:
@@ -79,8 +88,10 @@ async def build_start_view(user_id: int, user_mention: str):
             "✨ Aᴠᴀɪʟᴀʙʟᴇ Tᴏᴏʟꜱ :\n"
             "▸ 🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)\n"
             "▸ 📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)\n"
+            "▸ 🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ\n"
             "▸ 💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)\n"
-            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ\n\n"
+            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ"
+            f"{rating_line}\n\n"
             "ℹ️ 4GB Rᴇɴᴀᴍᴇ ɪꜱ ᴛᴇᴍᴘᴏʀᴀʀɪʟʏ ᴘᴀᴜꜱᴇᴅ. Sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠ ᴛᴏ ʙʀɪɴɢ ɪᴛ ʙᴀᴄᴋ!\n"
             "📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!"
         )
@@ -91,14 +102,17 @@ async def build_start_view(user_id: int, user_mention: str):
             InlineKeyboardButton("ℹ️ Aʙᴏᴜᴛ Bᴏᴛ", callback_data="about"),
         ],
         [
-            InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data="cb_donate"),
+            InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate"),
             InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data="rate_open:0"),
+        ],
+        [
+            InlineKeyboardButton("💡 Rᴇǫᴜᴇsᴛ Fᴇᴀᴛᴜʀᴇ", callback_data="req_feature"),
         ],
     ]
     if is_owner:
         rows.append([
             InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
-            InlineKeyboardButton("👑 Oᴡɴᴇʀ Cᴏɴᴛʀᴏʟ Pᴀɴᴇʟ", callback_data="owner_panel"),
+            InlineKeyboardButton("👑 Oᴡɴᴇʀ Pᴀɴᴇʟ", callback_data="owner_panel"),
         ])
     elif pub_rename_on:
         rows.append([

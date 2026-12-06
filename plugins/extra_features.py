@@ -71,6 +71,43 @@ async def build_settings_panel(user_id: int, file_msg_id: int = None):
     dump_status = "Set" if settings["dump_channel"] else "None"
     upload_mode = settings.get("upload_mode", "Document")
 
+    bot_settings = await db.get_bot_settings() or {}
+    pub_rename_on = bool(bot_settings.get("public_rename_enabled", False))
+    preview_pub_on = bool(bot_settings.get("preview_public_mode", False))
+    is_owner = (user_id in Config.ADMIN)
+    show_public_settings = (not pub_rename_on) and ((not is_owner) or preview_pub_on)
+
+    if show_public_settings:
+        text = (
+            "<b>◈ Uꜱᴇʀ Sᴇᴛᴛɪɴɢꜱ ⚙️</b>\n\n"
+            f"▸ <b>🎬 Sᴀᴍᴘʟᴇ Tɪᴍᴇ :</b> <code>{sample_status}</code>\n"
+            f"▸ <b>📸 Sᴄʀᴇᴇɴꜱ Cᴏᴜɴᴛ :</b> <code>{ss_status}</code>\n"
+            f"▸ <b>💧 Wᴀᴛᴇʀᴍᴀʀᴋ :</b> {wm_status}\n"
+            f"▸ <b>📄 Uᴘʟᴏᴀᴅ Mᴏᴅᴇ :</b> <code>{upload_mode}</code>\n\n"
+            "<i>Tap any option below to customize:</i>\n\n"
+            "⚡ @Nex_bots"
+        )
+        kb = [
+            [
+                InlineKeyboardButton("🎬 Sᴀᴍᴘʟᴇ Tɪᴍᴇ", callback_data="cb_sample_menu"),
+                InlineKeyboardButton("📸 Sᴄʀᴇᴇɴs Cᴏᴜɴᴛ", callback_data="set_cycle_ss"),
+            ],
+            [
+                InlineKeyboardButton("💧 Wᴀᴛᴇʀᴍᴀʀᴋ", callback_data=f"file_wm_settings:{file_msg_id}" if file_msg_id else "cb_watermark"),
+                InlineKeyboardButton("📄 Uᴘʟᴏᴀᴅ Mᴏᴅᴇ", callback_data="cb_upload_mode_cycle"),
+            ],
+            [
+                InlineKeyboardButton("🔄 Rᴇꜰʀᴇsʜ", callback_data=f"file_settings:{file_msg_id}" if file_msg_id else "open_settings"),
+                InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{file_msg_id}" if file_msg_id else "start"),
+            ],
+            [
+                InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close"),
+            ],
+        ]
+        if is_owner:
+            kb.append([InlineKeyboardButton("👑 Oᴡɴᴇʀ Pᴀɴᴇʟ", callback_data="owner_panel")])
+        return text, InlineKeyboardMarkup(kb)
+
     text = (
         "<b>◈ Uꜱᴇʀ Sᴇᴛᴛɪɴɢꜱ ⚙️</b>\n"
         "\n"
@@ -110,8 +147,10 @@ async def build_settings_panel(user_id: int, file_msg_id: int = None):
         ],
         [
             InlineKeyboardButton("🖼️ Sᴇᴛ Tʜᴜᴍʙ", callback_data="cb_set_thumb"),
-            InlineKeyboardButton("👁️ Vɪᴇᴡ Tʜᴜᴍʙ", callback_data="set_view_thumb"),
-            InlineKeyboardButton("🗑️ Dᴇʟᴇᴛᴇ Tʜᴜᴍʙ", callback_data="set_del_thumb")
+            InlineKeyboardButton("👁️ Vɪᴇᴡ Tʜᴜᴍʙ", callback_data="set_view_thumb")
+        ],
+        [
+            InlineKeyboardButton("🗑️ Dᴇʟ Tʜᴜᴍʙ", callback_data="set_del_thumb")
         ],
         [
             InlineKeyboardButton("📑 Cᴜꜱᴛᴏᴍ Cᴀᴘᴛɪᴏɴ", callback_data="cb_caption_menu"),

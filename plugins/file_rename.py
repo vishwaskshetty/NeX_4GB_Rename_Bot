@@ -347,14 +347,16 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
     if upload_mode not in ("Document", "Video"):
         upload_mode = "Document"
     upload_type = "document" if upload_mode == "Document" else "video"
-    upload_btn_label = "📄 Upload As: Document" if upload_type == "document" else "🎬 Upload As: Video"
+    upload_btn_label = "📄 Mᴏᴅᴇ: Dᴏᴄ" if upload_type == "document" else "🎬 Mᴏᴅᴇ: Vɪᴅ"
 
-    bot_settings = await db.get_bot_settings()
+    bot_settings = await db.get_bot_settings() or {}
     is_owner = (user_id in Config.ADMIN)
     public_rename_on = bool(bot_settings.get("public_rename_enabled", False))
+    preview_pub_on = bool(bot_settings.get("preview_public_mode", False))
+    show_public_menu = (not public_rename_on) and ((not is_owner) or preview_pub_on)
     f_id = file_msg_id or 0
 
-    if not is_owner and not public_rename_on:
+    if show_public_menu:
         media_info_text = (
             "<b>◈ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ 🗂️</b>\n\n"
             f"▸ <b>ꜰɪʟᴇ :</b> <code>{html.escape(filename)}</code>\n"
@@ -370,11 +372,15 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
                     InlineKeyboardButton("📸 Sᴄʀᴇᴇɴsʜᴏᴛs", callback_data=f"pub_ss_{f_id}")
                 ],
                 [
-                    InlineKeyboardButton("💧 Aᴘᴘʟʏ Wᴀᴛᴇʀᴍᴀʀᴋ (Mᴀx 1ᴍ)", callback_data=f"pub_wm_{f_id}"),
-                    InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}")
+                    InlineKeyboardButton("🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ", callback_data=f"pub_ext_a_{f_id}"),
+                    InlineKeyboardButton("💬 Exᴛʀᴀᴄᴛ Sᴜʙs", callback_data=f"pub_ext_s_{f_id}")
                 ],
                 [
-                    InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data=f"donate_from_file:{f_id}"),
+                    InlineKeyboardButton("💧 Wᴀᴛᴇʀᴍᴀʀᴋ (1ᴍ)", callback_data=f"pub_wm_{f_id}"),
+                    InlineKeyboardButton("📊 Fɪʟᴇ Iɴꜰᴏ", callback_data=f"pub_mediainfo_{f_id}")
+                ],
+                [
+                    InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data=f"donate_from_file:{f_id}"),
                     InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data=f"rate_open:{f_id}")
                 ],
                 [
@@ -384,10 +390,10 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
         else:
             buttons = [
                 [
-                    InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}")
+                    InlineKeyboardButton("📊 Fɪʟᴇ Iɴꜰᴏ", callback_data=f"pub_mediainfo_{f_id}")
                 ],
                 [
-                    InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data=f"donate_from_file:{f_id}"),
+                    InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data=f"donate_from_file:{f_id}"),
                     InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data=f"rate_open:{f_id}")
                 ],
                 [
@@ -409,44 +415,50 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
     if is_video:
         buttons = [
             [
-                InlineKeyboardButton("✏️ Rename Only (Fast)", callback_data=f"media_rename_fast_{f_id}"),
-                InlineKeyboardButton("⚡ Auto-Rename", callback_data=f"auto_rename_{f_id}")
+                InlineKeyboardButton("✏️ Rᴇɴᴀᴍᴇ (Fᴀsᴛ)", callback_data=f"media_rename_fast_{f_id}"),
+                InlineKeyboardButton("⚡ Aᴜᴛᴏ-Rᴇɴᴀᴍᴇ", callback_data=f"auto_rename_{f_id}")
             ],
             [
-                InlineKeyboardButton("✏️ Rename + ⚡ Smart Watermark", callback_data=f"media_rename_smart_wm_{f_id}"),
-                InlineKeyboardButton("⚡ Smart Watermark Only", callback_data=f"media_smart_wm_{f_id}")
+                InlineKeyboardButton("✏️ Rᴇɴᴀᴍᴇ + Sᴍᴀʀᴛ Wᴍ", callback_data=f"media_rename_smart_wm_{f_id}"),
+                InlineKeyboardButton("⚡ Sᴍᴀʀᴛ Wᴍ Oɴʟʏ", callback_data=f"media_smart_wm_{f_id}")
             ],
             [
-                InlineKeyboardButton("💧 Full Watermark Only", callback_data=f"media_wm_only_{f_id}"),
+                InlineKeyboardButton("💧 Fᴜʟʟ Wᴍ Oɴʟʏ", callback_data=f"media_wm_only_{f_id}"),
                 InlineKeyboardButton(upload_btn_label, callback_data=f"toggle_media_upload_mode_{f_id}")
             ],
             [
-                InlineKeyboardButton("🎧 Edit Tracks", callback_data=f"inspect_tracks_{f_id}"),
-                InlineKeyboardButton("🎬 Sample Video", callback_data=f"pub_sample_{f_id}"),
-                InlineKeyboardButton("📸 Screenshots", callback_data=f"pub_ss_{f_id}")
+                InlineKeyboardButton("🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ", callback_data=f"pub_sample_{f_id}"),
+                InlineKeyboardButton("📸 Sᴄʀᴇᴇɴsʜᴏᴛs", callback_data=f"pub_ss_{f_id}")
             ],
             [
-                InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}"),
-                InlineKeyboardButton("💧 Watermark Settings", callback_data=f"file_wm_settings:{f_id}")
+                InlineKeyboardButton("🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ", callback_data=f"pub_ext_a_{f_id}"),
+                InlineKeyboardButton("💬 Exᴛʀᴀᴄᴛ Sᴜʙs", callback_data=f"pub_ext_s_{f_id}")
             ],
             [
-                InlineKeyboardButton("⚙️ Settings", callback_data=f"file_settings:{f_id}"),
-                InlineKeyboardButton("❌ Cancel", callback_data="close")
+                InlineKeyboardButton("📊 Fɪʟᴇ Iɴꜰᴏ", callback_data=f"pub_mediainfo_{f_id}"),
+                InlineKeyboardButton("🎧 Eᴅɪᴛ Tʀᴀᴄᴋs", callback_data=f"inspect_tracks_{f_id}")
+            ],
+            [
+                InlineKeyboardButton("💧 Wᴍ Sᴇᴛᴛɪɴɢs", callback_data=f"file_wm_settings:{f_id}"),
+                InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢs", callback_data=f"file_settings:{f_id}")
+            ],
+            [
+                InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close")
             ]
         ]
     else:
         buttons = [
             [
-                InlineKeyboardButton("✏️ Rename File", callback_data=f"rename_{f_id}"),
-                InlineKeyboardButton("⚡ Auto-Rename", callback_data=f"auto_rename_{f_id}")
+                InlineKeyboardButton("✏️ Rᴇɴᴀᴍᴇ Fɪʟᴇ", callback_data=f"rename_{f_id}"),
+                InlineKeyboardButton("⚡ Aᴜᴛᴏ-Rᴇɴᴀᴍᴇ", callback_data=f"auto_rename_{f_id}")
             ],
             [
-                InlineKeyboardButton("📊 Fɪʟᴇ & Vɪᴅᴇᴏ Iɴғᴏ", callback_data=f"pub_mediainfo_{f_id}"),
+                InlineKeyboardButton("📊 Fɪʟᴇ Iɴꜰᴏ", callback_data=f"pub_mediainfo_{f_id}"),
                 InlineKeyboardButton(upload_btn_label, callback_data=f"toggle_media_upload_mode_{f_id}")
             ],
             [
-                InlineKeyboardButton("⚙️ Settings", callback_data=f"file_settings:{f_id}"),
-                InlineKeyboardButton("❌ Cancel", callback_data="close")
+                InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢs", callback_data=f"file_settings:{f_id}"),
+                InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close")
             ]
         ]
 

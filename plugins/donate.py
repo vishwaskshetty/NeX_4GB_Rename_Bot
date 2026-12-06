@@ -124,12 +124,17 @@ async def donate_stars_custom_cb(client, query: CallbackQuery):
             return await query.answer("⭐ Telegram Stars donations are currently disabled.", show_alert=True)
         user_id = query.from_user.id
         USER_STATE[user_id] = "waiting_custom_stars"
-        await query.message.reply_text(
+        await edit_message_content(
+            query.message,
             "<b>✏️ ᴄᴜsᴛᴏᴍ ᴛᴇʟᴇɢʀᴀᴍ sᴛᴀʀs ᴅᴏɴᴀᴛɪᴏɴ ⭐</b>\n\n"
             "ᴇɴᴛᴇʀ ᴛʜᴇ ɴᴜᴍʙᴇʀ ᴏꜰ sᴛᴀʀs ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴏɴᴀᴛᴇ (<code>1</code> – <code>10000</code>):\n"
             "<i>Exᴀᴍᴘʟᴇ: <code>75</code></i>",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input")]]),
-            **safe_reply_params(query.message.id),
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data="cb_donate"),
+                    InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input"),
+                ]
+            ]),
         )
         await query.answer()
     except Exception as e:

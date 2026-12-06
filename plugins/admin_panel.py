@@ -104,9 +104,15 @@ async def build_owner_panel(client: Client):
     engine_str = "Active 🟢 (4GB Premium)" if has_4gb else "Inactive 🔴 (<2GB Mode)"
     bot_settings = await _safe(db.get_bot_settings(), default={})
     pub_rename_on = bool(bot_settings.get("public_rename_enabled", False))
+    preview_pub_on = bool(bot_settings.get("preview_public_mode", False))
     mode_4gb_on = bool(bot_settings.get("mode_4gb_enabled", False))
+    start_ratings_on = bool(bot_settings.get("show_start_ratings", True))
+    feedback_on = bool(bot_settings.get("feedback_enabled", True))
     pub_rename_str = "ON 🟢" if pub_rename_on else "OFF 🔴"
+    preview_pub_str = "ON 🟢" if preview_pub_on else "OFF 🔴"
     mode_4gb_str = "ON 🟢" if mode_4gb_on else "OFF 🔴"
+    start_ratings_str = "ON 🟢" if start_ratings_on else "OFF 🔴"
+    feedback_str = "ON 🟢" if feedback_on else "OFF 🔴"
     
     total_users = await _safe(db.total_users_count(), default=0)
     auth_users  = await _safe(db.get_auth_users(),    default=[])
@@ -161,8 +167,12 @@ async def build_owner_panel(client: Client):
             InlineKeyboardButton(f"🚀 4GB Mode: {mode_4gb_str}", callback_data="cb_otoggle_4gb_mode")
         ],
         [
-            InlineKeyboardButton("💝 Donation Settings", callback_data="cb_owner_donation_cfg"),
-            InlineKeyboardButton("💳 Payment & QR", callback_data="cb_owner_payment_cfg")
+            InlineKeyboardButton(f"👁️ Preview Public: {preview_pub_str}", callback_data="cb_otoggle_preview_pub"),
+            InlineKeyboardButton(f"⭐ /start Ratings: {start_ratings_str}", callback_data="cb_otoggle_start_ratings")
+        ],
+        [
+            InlineKeyboardButton(f"💬 Feedback: {feedback_str}", callback_data="cb_otoggle_feedback"),
+            InlineKeyboardButton("💝 Donation Settings", callback_data="cb_owner_donation_cfg")
         ],
         [
             InlineKeyboardButton("💎 Pʀɪᴄɪɴɢ Eᴅɪᴛᴏʀ", callback_data="cb_owner_pricing"),
@@ -2722,6 +2732,36 @@ async def cb_otoggle_4gb_mode_handler(client, query: CallbackQuery):
     cur = bool(s.get("mode_4gb_enabled", False))
     await db.update_bot_settings(mode_4gb_enabled=not cur, session_upload_enabled=not cur)
     await query.answer(f"4GB Premium Mode {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
+    text, markup = await build_owner_panel(client)
+    await edit_message_content(query.message, text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^cb_otoggle_preview_pub$") & filters.user(Config.ADMIN))
+async def cb_otoggle_preview_pub_handler(client, query: CallbackQuery):
+    s = await db.get_bot_settings()
+    cur = bool(s.get("preview_public_mode", False))
+    await db.update_bot_settings(preview_public_mode=not cur)
+    await query.answer(f"Preview Public Mode {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
+    text, markup = await build_owner_panel(client)
+    await edit_message_content(query.message, text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^cb_otoggle_start_ratings$") & filters.user(Config.ADMIN))
+async def cb_otoggle_start_ratings_handler(client, query: CallbackQuery):
+    s = await db.get_bot_settings()
+    cur = bool(s.get("show_start_ratings", True))
+    await db.update_bot_settings(show_start_ratings=not cur)
+    await query.answer(f"/start Ratings {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
+    text, markup = await build_owner_panel(client)
+    await edit_message_content(query.message, text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^cb_otoggle_feedback$") & filters.user(Config.ADMIN))
+async def cb_otoggle_feedback_handler(client, query: CallbackQuery):
+    s = await db.get_bot_settings()
+    cur = bool(s.get("feedback_enabled", True))
+    await db.update_bot_settings(feedback_enabled=not cur)
+    await query.answer(f"Feedback & Ratings {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
     text, markup = await build_owner_panel(client)
     await edit_message_content(query.message, text, reply_markup=markup)
 

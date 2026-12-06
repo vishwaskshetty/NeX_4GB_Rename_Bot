@@ -1568,3 +1568,121 @@ async def extract_mediainfo(input_path: str, filename: str, file_size: int) -> T
     return summary, raw_txt
 
 
+async def list_extractable_tracks(input_path: str) -> dict:
+    """
+    Probes audio and subtitle tracks using ffprobe asynchronously.
+    Returns {"audio": [...], "subtitles": [...]}.
+    """
+    cmd = [
+        "ffprobe", "-v", "quiet",
+        "-print_format", "json",
+        "-show_streams",
+        input_path,
+    ]
+    res = {"audio": [], "subtitles": []}
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await proc.communicate()
+        if not stdout:
+            return res
+        data = json.loads(stdout.decode("utf-8", errors="ignore"))
+        a_idx = 0
+        s_idx = 0
+        for st in data.get("streams", []) or []:
+            stype = st.get("codec_type", "")
+            codec = str(st.get("codec_name", "unknown")).lower()
+            tags = st.get("tags", {}) or {}
+            lang = str(tags.get("language") or "und").upper()
+            title = str(tags.get("title") or "").strip()
+            if stype == "audio":
+                ch = st.get("channels", 2)
+                ch_str = "5.1" if ch == 6 else ("7.1" if ch == 8 else ("2.0" if ch == 2 else f"{ch}ch"))
+                res["audio"].append({
+                    "a_idx": a_idx,
+                    "codec": codec,
+                    "lang": lang,
+                    "channels": ch_str,
+                    "title": title,
+                })
+                a_idx += 1
+            elif stype == "subtitle":
+                res["subtitles"].append({
+                    "s_idx": s_idx,
+                    "codec": codec,
+                    "lang": lang,
+                    "title": title,
+                })
+                s_idx += 1
+    except Exception as e:
+        print(f"list_extractable_tracks error: {e}", flush=True)
+    return res
+
+
+async def extract_audio_track(input_path: str, audio_idx: int, output_path: str) -> Tuple[bool, str]:
+    """
+    Extracts a single audio track in exact original quality using -c copy.
+    """
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", input_path,
+        "-map", f"0:a:{int(audio_idx)}",
+        "-c", "copy",
+        output_path,
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err_bytes = await proc.communicate()
+        err_text = err_bytes.decode("utf-8", errors="ignore") if err_bytes else ""
+        if proc.returncode != 0:
+            return False, err_text[-400:]
+        ok = os.path.exists(output_path) and os.path.getsize(output_path) > 0
+        return ok, "" if ok else "Empty audio output"
+    except Exception as e:
+        return False, str(e)
+
+
+async def extract_subtitle_track(input_path: str, sub_idx: int, codec_name: str, output_path: str) -> Tuple[bool, str]:
+    """
+    Extracts a subtitle track (copies SRT/ASS directly or converts text subs to SRT; bitmap subs copied to MKS).
+    """
+    c_low = str(codec_name or "").lower()
+    if c_low in ("hdmv_pgs_subtitle", "dvd_subtitle", "pgssub", "vobsub"):
+        sub_codec_args = ["-c:s", "copy"]
+    elif output_path.lower().endswith(".ass") and c_low in ("ass", "ssa"):
+        sub_codec_args = ["-c:s", "copy"]
+    elif output_path.lower().endswith(".srt") and c_low in ("subrip", "srt"):
+        sub_codec_args = ["-c:s", "copy"]
+    else:
+        sub_codec_args = ["-c:s", "srt"] if output_path.lower().endswith(".srt") else ["-c:s", "copy"]
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", input_path,
+        "-map", f"0:s:{int(sub_idx)}",
+        *sub_codec_args,
+        output_path,
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err_bytes = await proc.communicate()
+        err_text = err_bytes.decode("utf-8", errors="ignore") if err_bytes else ""
+        if proc.returncode != 0:
+            return False, err_text[-400:]
+        ok = os.path.exists(output_path) and os.path.getsize(output_path) > 0
+        return ok, "" if ok else "Empty subtitle output"
+    except Exception as e:
+        return False, str(e)
+
+

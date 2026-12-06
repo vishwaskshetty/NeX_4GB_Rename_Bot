@@ -1537,8 +1537,11 @@ class Database:
             "ram_disk_enabled": bool(cfg.get("ram_disk_enabled", True)),
             "session_upload_enabled": bool(cfg.get("session_upload_enabled", True)),
             "public_rename_enabled": bool(cfg.get("public_rename_enabled", False)),
+            "preview_public_mode": bool(cfg.get("preview_public_mode", False)),
             "mode_4gb_enabled": bool(cfg.get("mode_4gb_enabled", False)),
             "stars_donations_enabled": bool(cfg.get("stars_donations_enabled", True)),
+            "show_start_ratings": bool(cfg.get("show_start_ratings", True)),
+            "feedback_enabled": bool(cfg.get("feedback_enabled", True)),
             "upi_qr_file_id": cfg.get("upi_qr_file_id", None),
             "auto_sample_enabled": bool(cfg.get("auto_sample_enabled", True)),
             "auto_screenshot_enabled": bool(cfg.get("auto_screenshot_enabled", True)),
@@ -1665,6 +1668,22 @@ class Database:
             await self.db.feedback.insert_one(doc)
         except Exception:
             pass
+
+    async def get_rating_stats(self) -> dict:
+        try:
+            pipeline = [
+                {"$match": {"rating": {"$gte": 1, "$lte": 5}}},
+                {"$group": {"_id": None, "avg": {"$avg": "$rating"}, "count": {"$sum": 1}}},
+            ]
+            res = await self.db.feedback.aggregate(pipeline).to_list(length=1)
+            if res:
+                return {
+                    "avg": round(float(res[0].get("avg", 0.0)), 1),
+                    "count": int(res[0].get("count", 0)),
+                }
+        except Exception:
+            pass
+        return {"avg": 0.0, "count": 0}
 
 
 db = Database(Config.DB_URL, Config.DB_NAME)
