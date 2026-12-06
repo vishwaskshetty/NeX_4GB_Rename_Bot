@@ -23,7 +23,6 @@ from helper.utils import (
     ExpiringStateDict,
     edit_message_content,
     progress_for_pyrogram,
-    get_optimal_work_dir,
     safe_reply_params,
 )
 from helper.fast_transfer import fast_download, _cleanup_memory
@@ -39,6 +38,7 @@ from plugins.file_rename import (
     ACTIVE_USER_TASKS,
     ACTIVE_WORK_DIRS,
     USER_FILE_CONTEXT,
+    get_optimal_work_dir,
 )
 from bot import app_4gb
 
