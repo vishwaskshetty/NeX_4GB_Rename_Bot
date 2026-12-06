@@ -2,6 +2,7 @@ import os
 import re
 import time
 import html
+import random
 import shutil
 import asyncio
 import traceback
@@ -50,6 +51,7 @@ from route import register_stream_token, unregister_stream_token, get_stream_url
 TOOL_CTX = ExpiringStateDict(DEFAULT_TTL=600.0)
 MEDIAINFO_CACHE = ExpiringStateDict(DEFAULT_TTL=600.0)
 FEEDBACK_CTX = ExpiringStateDict(DEFAULT_TTL=600.0)
+USED_SAMPLE_STARTS = ExpiringStateDict(DEFAULT_TTL=3600.0)
 
 WM_LIFETIME_LIMIT_SEC = 300
 WM_PER_CLIP_LIMIT_SEC = 60
@@ -130,6 +132,66 @@ async def _resolve_file_msg(client: Client, chat_id: int, user_id: int, f_id: in
 def _get_msg_duration(file_msg) -> int:
     if not file_msg:
         return 0
+
+
+async def _get_or_probe_duration(client: Client, user_id: int, file_msg) -> int:
+    dur = _get_msg_duration(file_msg)
+    if dur > 0:
+        return dur
+    cached_dur = int((USER_FILE_CONTEXT.get(user_id) or {}).get("duration") or 0)
+    if cached_dur > 0:
+        return cached_dur
+    media = getattr(file_msg, "document", None) or getattr(file_msg, "video", None) or getattr(file_msg, "audio", None)
+    file_size = int(getattr(media, "file_size", 0) or 0)
+    if file_size <= 0:
+        return 0
+    token = register_stream_token(client, file_msg, file_size)
+    try:
+        probed_dur, _, _ = await get_video_duration_and_dims(get_stream_url(token))
+        dur = int(probed_dur or 0)
+        if dur > 0:
+            USER_FILE_CONTEXT.setdefault(user_id, {})["duration"] = dur
+        return dur
+    except Exception:
+        return 0
+    finally:
+        unregister_stream_token(token)
+
+
+def _pick_random_sample_range(user_id: int, file_msg, dur: int) -> Tuple[float, float]:
+    dur = max(1, int(dur or 60))
+    if dur <= 30:
+        return 0.0, float(dur)
+    media = getattr(file_msg, "video", None) or getattr(file_msg, "document", None)
+    uniq = getattr(media, "file_unique_id", None) or str(getattr(file_msg, "id", 0))
+    key = f"{user_id}_{uniq}"
+    used = list(USED_SAMPLE_STARTS.get(key) or [])
+
+    min_s = max(0.0, dur * 0.10)
+    max_s = max(min_s, min(float(dur - 30), dur * 0.85))
+    if max_s <= min_s:
+        min_s, max_s = 0.0, float(max(0, dur - 30))
+
+    chosen = None
+    best_cand = None
+    best_dist = -1.0
+    for _ in range(30):
+        cand = round(random.uniform(min_s, max_s), 1)
+        min_dist = min((abs(cand - u) for u in used), default=999999.0)
+        if min_dist >= 60.0:
+            chosen = cand
+            break
+        if min_dist > best_dist:
+            best_dist = min_dist
+            best_cand = cand
+
+    if chosen is None:
+        chosen = best_cand if best_cand is not None else round(random.uniform(min_s, max_s), 1)
+    used.append(chosen)
+    if len(used) > 20:
+        used = used[-20:]
+    USED_SAMPLE_STARTS[key] = used
+    return chosen, min(float(dur), chosen + 30.0)
     if getattr(file_msg, "video", None):
         return int(getattr(file_msg.video, "duration", 0) or 0)
     if getattr(file_msg, "document", None) and getattr(file_msg.document, "attributes", None):
@@ -138,6 +200,66 @@ def _get_msg_duration(file_msg) -> int:
             if d:
                 return int(d)
     return 0
+
+
+async def _get_or_probe_duration(client: Client, user_id: int, file_msg) -> int:
+    dur = _get_msg_duration(file_msg)
+    if dur > 0:
+        return dur
+    cached_dur = int((USER_FILE_CONTEXT.get(user_id) or {}).get("duration") or 0)
+    if cached_dur > 0:
+        return cached_dur
+    media = getattr(file_msg, "document", None) or getattr(file_msg, "video", None) or getattr(file_msg, "audio", None)
+    file_size = int(getattr(media, "file_size", 0) or 0)
+    if file_size <= 0:
+        return 0
+    token = register_stream_token(client, file_msg, file_size)
+    try:
+        probed_dur, _, _ = await get_video_duration_and_dims(get_stream_url(token))
+        dur = int(probed_dur or 0)
+        if dur > 0:
+            USER_FILE_CONTEXT.setdefault(user_id, {})["duration"] = dur
+        return dur
+    except Exception:
+        return 0
+    finally:
+        unregister_stream_token(token)
+
+
+def _pick_random_sample_range(user_id: int, file_msg, dur: int) -> Tuple[float, float]:
+    dur = max(1, int(dur or 60))
+    if dur <= 30:
+        return 0.0, float(dur)
+    media = getattr(file_msg, "video", None) or getattr(file_msg, "document", None)
+    uniq = getattr(media, "file_unique_id", None) or str(getattr(file_msg, "id", 0))
+    key = f"{user_id}_{uniq}"
+    used = list(USED_SAMPLE_STARTS.get(key) or [])
+
+    min_s = max(0.0, dur * 0.10)
+    max_s = max(min_s, min(float(dur - 30), dur * 0.85))
+    if max_s <= min_s:
+        min_s, max_s = 0.0, float(max(0, dur - 30))
+
+    chosen = None
+    best_cand = None
+    best_dist = -1.0
+    for _ in range(30):
+        cand = round(random.uniform(min_s, max_s), 1)
+        min_dist = min((abs(cand - u) for u in used), default=999999.0)
+        if min_dist >= 60.0:
+            chosen = cand
+            break
+        if min_dist > best_dist:
+            best_dist = min_dist
+            best_cand = cand
+
+    if chosen is None:
+        chosen = best_cand if best_cand is not None else round(random.uniform(min_s, max_s), 1)
+    used.append(chosen)
+    if len(used) > 20:
+        used = used[-20:]
+    USED_SAMPLE_STARTS[key] = used
+    return chosen, min(float(dur), chosen + 30.0)
 
 
 async def _download_with_fallback(client, file_msg, dest_path, status_msg, tag: str, user_tier: int):
@@ -215,18 +337,18 @@ async def pub_sample_cb(client: Client, query: CallbackQuery):
             return await query.answer("❌ Media file expired or not found. Please resend it.", show_alert=True)
 
         USER_STATE.pop(user_id, None)
-        dur = _get_msg_duration(file_msg)
-        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        dur = await _get_or_probe_duration(client, user_id, file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Unknown"
         TOOL_CTX[user_id] = {"file_msg_id": f_id, "chat_id": query.message.chat.id, "duration": dur}
 
         await edit_message_content(
             query.message,
             "<b>🎬 sᴀᴍᴘʟᴇ ᴠɪᴅᴇᴏ (ᴏʀɪɢɪɴᴀʟ ǫᴜᴀʟɪᴛʏ)</b>\n\n"
             f"▸ <b>⏱ ᴛᴏᴛᴀʟ ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur_str}</code>\n\n"
-            "ᴄʜᴏᴏsᴇ ᴀᴜᴛᴏ (30s ᴍɪᴅᴅʟᴇ) ᴏʀ ᴄᴜsᴛᴏᴍ ᴛɪᴍᴇʟɪɴᴇ:",
+            "<b>ᴄʜᴏᴏsᴇ ᴀᴜᴛᴏ (ɴᴇᴡ 30s) ᴏʀ ᴄᴜsᴛᴏᴍ ᴛɪᴍᴇʟɪɴᴇ:</b>",
             reply_markup=InlineKeyboardMarkup([
                 [
-                    InlineKeyboardButton("🎲 Aᴜᴛᴏ (30s Mɪᴅᴅʟᴇ)", callback_data=f"pub_sample_auto_{f_id}"),
+                    InlineKeyboardButton("🎲 Aᴜᴛᴏ (Nᴇᴡ 30s)", callback_data=f"pub_sample_auto_{f_id}"),
                     InlineKeyboardButton("⏱ Cᴜsᴛᴏᴍ Tɪᴍᴇ", callback_data=f"pub_sample_cust_{f_id}"),
                 ],
                 [
@@ -363,8 +485,8 @@ async def pub_sample_cust_cb(client: Client, query: CallbackQuery):
         if not file_msg:
             return await query.answer("❌ Media file expired or not found.", show_alert=True)
 
-        dur = _get_msg_duration(file_msg)
-        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        dur = await _get_or_probe_duration(client, user_id, file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Unknown"
         USER_STATE[user_id] = "waiting_sample_range"
         TOOL_CTX[user_id] = {"file_msg_id": f_id, "chat_id": query.message.chat.id, "duration": dur}
 
@@ -400,8 +522,8 @@ async def pub_ss_cb(client: Client, query: CallbackQuery):
             return await query.answer("❌ Media file expired or not found. Please resend it.", show_alert=True)
 
         USER_STATE.pop(user_id, None)
-        dur = _get_msg_duration(file_msg)
-        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        dur = await _get_or_probe_duration(client, user_id, file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Unknown"
         TOOL_CTX[user_id] = {"file_msg_id": f_id, "chat_id": query.message.chat.id, "duration": dur}
 
         await edit_message_content(
@@ -435,8 +557,8 @@ async def pub_ss_cust_cb(client: Client, query: CallbackQuery):
         if not file_msg:
             return await query.answer("❌ Media file expired or not found.", show_alert=True)
 
-        dur = _get_msg_duration(file_msg)
-        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        dur = await _get_or_probe_duration(client, user_id, file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Unknown"
         USER_STATE[user_id] = "waiting_ss_times"
         TOOL_CTX[user_id] = {"file_msg_id": f_id, "chat_id": query.message.chat.id, "duration": dur}
 
@@ -636,7 +758,7 @@ async def pub_extract_run_cb(client: Client, query: CallbackQuery):
                 f"✅ <b>ᴇxᴛʀᴀᴄᴛᴇᴅ {sent_cnt} ᴛʀᴀᴄᴋ(s) sᴜᴄᴄᴇssꜰᴜʟʟʏ!</b>",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Fɪʟᴇ", callback_data=f"back_to_file:{f_id}")]]),
             )
-            await send_notice_and_schedule_delete(client, user_id, sent_docs, include_audio_note=False)
+            await send_notice_and_schedule_delete(client, user_id, sent_docs, include_audio_note=False, source_msg=file_msg)
             await send_rating_prompt(client, user_id)
         else:
             await edit_message_content(ms, "❌ <b>Failed to extract selected track(s).</b>")
@@ -681,8 +803,8 @@ async def pub_wm_cb(client: Client, query: CallbackQuery):
             )
             return await query.answer("Quota reached (5m/5m)", show_alert=True)
 
-        dur = _get_msg_duration(file_msg)
-        dur_str = format_hhmmss(dur) if dur > 0 else "Auto-Detect"
+        dur = await _get_or_probe_duration(client, user_id, file_msg)
+        dur_str = format_hhmmss(dur) if dur > 0 else "Unknown"
         max_clip = WM_PER_CLIP_LIMIT_SEC if is_owner else min(WM_PER_CLIP_LIMIT_SEC, remaining_sec)
         quota_line = (
             "▸ <b>⏱ ǫᴜᴏᴛᴀ :</b> <code>Unlimited (Owner)</code>\n"
@@ -801,6 +923,10 @@ async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
             document=txt_path,
             caption=f"📄 <b>Complete MediaInfo Report</b>\n📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots",
         )
+        try:
+            await file_msg.delete()
+        except Exception:
+            pass
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
@@ -1233,11 +1359,7 @@ async def _run_sample_range_task(
             actual_dur, _, _ = await get_video_duration_and_dims(stream_url)
         if auto_middle or start_sec is None or end_sec is None:
             dur = actual_dur or 60
-            if dur <= 30:
-                start_sec, end_sec = 0.0, float(dur)
-            else:
-                start_sec = max(0.0, (dur / 2.0) - 15.0)
-                end_sec = min(float(dur), start_sec + 30.0)
+            start_sec, end_sec = _pick_random_sample_range(user_id, file_msg, dur)
         elif actual_dur > 0 and end_sec > actual_dur:
             return await ms.edit(f"❌ <b>Requested end ({format_hhmmss(end_sec)}) exceeds video duration ({format_hhmmss(actual_dur)}).</b>")
 
@@ -1277,7 +1399,7 @@ async def _run_sample_range_task(
         except Exception:
             pass
         await send_notice_and_schedule_delete(
-            client, user_id, [sent_sample], include_audio_note=True, was_transcoded=was_transcoded
+            client, user_id, [sent_sample], include_audio_note=True, was_transcoded=was_transcoded, source_msg=file_msg
         )
         await send_rating_prompt(client, user_id)
     except Exception as e:
@@ -1349,7 +1471,7 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
             await db.increment_stat(user_id, "total_screenshots_generated", len(shots))
         except Exception:
             pass
-        await send_notice_and_schedule_delete(client, user_id, sent_album or [], include_audio_note=False)
+        await send_notice_and_schedule_delete(client, user_id, sent_album or [], include_audio_note=False, source_msg=file_msg)
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
@@ -1480,7 +1602,7 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
             await db.increment_stat(user_id, "total_watermarks_applied", 1)
         except Exception:
             pass
-        await send_notice_and_schedule_delete(client, user_id, [sent_wm], include_audio_note=True, was_transcoded=False)
+        await send_notice_and_schedule_delete(client, user_id, [sent_wm], include_audio_note=True, was_transcoded=False, source_msg=file_msg)
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
