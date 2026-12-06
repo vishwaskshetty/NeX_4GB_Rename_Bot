@@ -779,17 +779,19 @@ async def successful_payment_handler(client, message: Message):
     if payload.startswith("donation_"):
         match_don = re.search(r'donation_(\d+)_stars', payload)
         don_amount = int(match_don.group(1)) if match_don else message.successful_payment.total_amount
-        await db.log_activity(user_id, user_name, "donation", f"{don_amount} Stars")
+        charge_id = getattr(message.successful_payment, "telegram_payment_charge_id", "N/A")
+        await db.log_activity(user_id, user_name, "donation", f"{don_amount} Stars (charge: {charge_id})")
         await message.reply_text(
             f"❤️ <b>Thank you so much for your donation of {don_amount} Telegram Stars!</b>\n\n"
-            f"Your generous support helps keep NeX 4GB Rename Bot fast, free, and continuously updated for everyone! ⚡\n\n"
+            f"Your generous support helps keep NeX Media Tools fast, free, and continuously updated! ⚡\n\n"
             f"⚡ @Nex_bots",
             quote=True
         )
         alert = (
             "❤️ <b>New Stars Donation!</b>\n\n"
             f"👤 <b>Donor:</b> {message.from_user.mention} (<code>{user_id}</code>)\n"
-            f"⭐ <b>Amount:</b> {don_amount} Stars\n\n"
+            f"⭐ <b>Amount:</b> {don_amount} Stars\n"
+            f"🧾 <b>Charge ID:</b> <code>{charge_id}</code>\n\n"
             "⚡ @Nex_bots"
         )
         targets = set()

@@ -331,21 +331,56 @@ async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
     if ACTIVE_USER_TASKS.get(user_id, 0) >= 2 and user_id not in Config.ADMIN:
         return await query.answer("⚠️ Please wait for your active task to finish.", show_alert=True)
 
-    await query.answer("📊 Extracting MediaInfo...")
+    await query.answer("📊 Extracting full MediaInfo...")
     ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
-    ms = await query.message.reply_text("<b>📊 ᴇxᴛʀᴀᴄᴛɪɴɢ ꜰɪʟᴇ &amp; ᴠɪᴅᴇᴏ ɪɴꜰᴏ... ⏳</b>")
-    work_dir = get_optimal_work_dir(user_id, file_size)
+    ms = await query.message.reply_text("<b>📊 sᴛʀᴇᴀᴍɪɴɢ ᴍᴇᴅɪᴀ ʜᴇᴀᴅᴇʀs (ꜰᴀsᴛ ᴍᴏᴅᴇ)... ⏳</b>")
+    work_dir = get_optimal_work_dir(user_id, min(file_size, 64 * 1024 * 1024))
+    os.makedirs(work_dir, exist_ok=True)
     ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
-    input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
+    safe_name = re.sub(r'[\\/*?:"<>|]', "_", filename)
+    input_path = os.path.join(work_dir, safe_name)
+    txt_path = os.path.join(work_dir, f"{os.path.splitext(safe_name)[0]}_MediaInfo.txt")
 
     try:
-        ok = await _download_with_fallback(client, file_msg, input_path, ms, "<b>📊 ʀᴇᴀᴅɪɴɢ ᴍᴇᴅɪᴀ ʜᴇᴀᴅᴇʀs... 📥</b>", user_tier)
-        if not ok:
-            return await ms.edit("❌ <b>Failed to download file for MediaInfo inspection.</b>")
+        # 1. Fast ~10 MB header stream via Pyrogram stream_media (2-3s even for 4GB files)
+        streamed_ok = False
+        try:
+            with open(input_path, "wb") as f:
+                async for chunk in client.stream_media(file_msg, limit=10):
+                    if chunk:
+                        f.write(chunk)
+            streamed_ok = os.path.exists(input_path) and os.path.getsize(input_path) > 0
+        except Exception as st_err:
+            print(f"⚠️ stream_media header probe note: {st_err}", flush=True)
+            streamed_ok = False
 
-        summary, raw_txt = await extract_mediainfo(input_path, filename, file_size)
+        summary, raw_txt = ("", "")
+        has_streams = False
+        if streamed_ok:
+            summary, raw_txt = await extract_mediainfo(input_path, filename, file_size)
+            has_streams = ("<b>🎬 ᴠɪᴅᴇᴏ (0):</b>" not in summary) or ("<b>🔊 ᴀᴜᴅɪᴏ (0):</b>" not in summary)
+
+        # 2. Fallback for non-faststart MP4 (moov atom at end) or incomplete header
+        if not has_streams:
+            if file_size <= (2 * 1024 * 1024 * 1024):
+                await ms.edit("<b>📊 ʀᴇᴀᴅɪɴɢ ꜰᴜʟʟ ꜰɪʟᴇ ꜰᴏʀ ᴍᴏᴏᴠ/ᴍᴇᴛᴀᴅᴀᴛᴀ... 📥</b>")
+                ok = await _download_with_fallback(client, file_msg, input_path, ms, "<b>📊 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ᴍᴇᴅɪᴀɪɴꜰᴏ... 📥</b>", user_tier)
+                if not ok:
+                    return await ms.edit("❌ <b>Failed to download file for MediaInfo inspection.</b>")
+                summary, raw_txt = await extract_mediainfo(input_path, filename, file_size)
+            else:
+                # For >2GB files, try appending tail chunks (moov atom at EOF)
+                try:
+                    tail_offset = max(0, (file_size // (1024 * 1024)) - 10)
+                    with open(input_path, "ab") as f:
+                        async for chunk in client.stream_media(file_msg, offset=tail_offset, limit=10):
+                            if chunk:
+                                f.write(chunk)
+                    summary, raw_txt = await extract_mediainfo(input_path, filename, file_size)
+                except Exception as tail_err:
+                    print(f"⚠️ tail stream_media note: {tail_err}", flush=True)
+
         MEDIAINFO_CACHE[user_id] = {"filename": filename, "raw_txt": raw_txt}
-
         markup = InlineKeyboardMarkup([
             [InlineKeyboardButton("📄 Exᴘᴏʀᴛ Fᴜʟʟ .ᴛxᴛ", callback_data=f"mediainfo_txt_{f_id}")],
             [
@@ -354,6 +389,15 @@ async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
             ],
         ])
         await edit_message_content(ms, summary, reply_markup=markup)
+
+        # Automatically send complete uncut .txt report right below summary
+        with open(txt_path, "w", encoding="utf-8") as tf:
+            tf.write(raw_txt)
+        await client.send_document(
+            chat_id=user_id,
+            document=txt_path,
+            caption=f"📄 <b>Complete MediaInfo Report</b>\n📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots",
+        )
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()

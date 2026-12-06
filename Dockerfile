@@ -5,6 +5,7 @@ WORKDIR /app
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         ffmpeg \
+        mediainfo \
         git \
         p7zip-full \
         aria2 \

@@ -1391,13 +1391,15 @@ async def generate_screenshots_at_timestamps(input_path: str, output_dir: str, t
 
 async def extract_mediainfo(input_path: str, filename: str, file_size: int) -> Tuple[str, str]:
     """
-    Runs ffprobe asynchronously and returns (unicode_small_caps_summary, raw_txt_report).
+    Runs ffprobe (format, streams, chapters) and mediainfo (if installed) asynchronously.
+    Returns (unicode_small_caps_summary, full_uncut_txt_report).
     """
     cmd = [
         "ffprobe", "-v", "quiet",
         "-print_format", "json",
         "-show_format",
         "-show_streams",
+        "-show_chapters",
         input_path,
     ]
     data = {}
@@ -1413,76 +1415,156 @@ async def extract_mediainfo(input_path: str, filename: str, file_size: int) -> T
     except Exception as e:
         print(f"extract_mediainfo ffprobe error: {e}", flush=True)
 
+    # Also run mediainfo CLI if installed (e.g. in Docker)
+    mi_cli_text = ""
+    if shutil.which("mediainfo"):
+        try:
+            mi_proc = await asyncio.create_subprocess_exec(
+                *_wrap_nice(["mediainfo", input_path]),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            mi_out, _ = await mi_proc.communicate()
+            if mi_out:
+                mi_cli_text = mi_out.decode("utf-8", errors="ignore").strip()
+        except Exception as me:
+            print(f"extract_mediainfo CLI note: {me}", flush=True)
+
     fmt = data.get("format", {}) or {}
     streams = data.get("streams", []) or []
+    chapters = data.get("chapters", []) or []
+    fmt_tags = fmt.get("tags", {}) or {}
 
     dur_sec = float(fmt.get("duration") or 0)
     bitrate_bps = int(fmt.get("bit_rate") or 0)
+    if not bitrate_bps and dur_sec > 0 and file_size > 0:
+        bitrate_bps = int((file_size * 8) / dur_sec)
     bitrate_str = f"{bitrate_bps // 1000} kbps" if bitrate_bps > 0 else "Unknown"
     container = str(fmt.get("format_long_name") or fmt.get("format_name") or "Unknown").split(",")[0]
     size_mb = file_size / (1024 * 1024)
     size_str = f"{size_mb / 1024:.2f} GB" if size_mb >= 1024 else f"{size_mb:.2f} MB"
+    writing_app = fmt_tags.get("encoder") or fmt_tags.get("writing_application") or fmt_tags.get("ENCODER") or "N/A"
+    muxing_lib = fmt_tags.get("muxing_library") or fmt_tags.get("writing_library") or "N/A"
 
-    v_lines = []
-    a_lines = []
-    s_lines = []
+    v_lines, v_full = [], []
+    a_lines, a_full = [], []
+    s_lines, s_full = [], []
 
     for idx, st in enumerate(streams):
         stype = st.get("codec_type", "")
         codec = str(st.get("codec_name", "unknown")).upper()
+        st_tags = st.get("tags", {}) or {}
+        disp = st.get("disposition", {}) or {}
+        flags = []
+        if disp.get("default"):
+            flags.append("Default")
+        if disp.get("forced"):
+            flags.append("Forced")
+        flag_str = f" [{', '.join(flags)}]" if flags else ""
+
         if stype == "video":
             w = st.get("width", 0)
             h = st.get("height", 0)
             dar = st.get("display_aspect_ratio") or "N/A"
+            prof = st.get("profile") or ""
+            lvl = st.get("level")
+            prof_str = f"{prof}@{lvl}" if (prof and lvl not in (None, -99)) else (prof or "N/A")
             pix = str(st.get("pix_fmt") or "yuv420p")
+            chroma = "4:2:0" if "420" in pix else ("4:2:2" if "422" in pix else ("4:4:4" if "444" in pix else pix))
             fps_raw = str(st.get("r_frame_rate") or "0/1")
             try:
                 n, d = fps_raw.split("/")
-                fps_val = f"{float(n)/float(d):.2f}" if float(d) else fps_raw
+                fps_val = f"{float(n)/float(d):.3f}".rstrip("0").rstrip(".") if float(d) else fps_raw
             except Exception:
                 fps_val = fps_raw
             is_10bit = "10" in pix or "12" in pix
             bit_depth = "10-bit" if is_10bit else "8-bit"
             ct = str(st.get("color_transfer") or "").lower()
-            hdr_tag = "HDR" if ct in ("smpte2084", "arib-std-b67") else "SDR"
-            v_lines.append(f"• {codec} | {w}×{h} ({dar}) | {fps_val} FPS | {bit_depth} ({pix}) | {hdr_tag}")
+            cp = str(st.get("color_primaries") or "").upper()
+            cs = str(st.get("color_space") or "").upper()
+            side_data = json.dumps(st.get("side_data_list", []) or []).lower()
+            if "dovi" in side_data or "dolby" in side_data:
+                hdr_tag = "Dolby Vision"
+            elif "hdr10+" in side_data or "smpte2094" in side_data:
+                hdr_tag = "HDR10+"
+            elif ct in ("smpte2084", "arib-std-b67"):
+                hdr_tag = "HDR10" if ct == "smpte2084" else "HLG"
+            else:
+                hdr_tag = "SDR"
+            vb = int(st.get("bit_rate") or st_tags.get("BPS") or 0)
+            vb_str = f"{vb // 1000} kbps" if vb > 0 else "N/A"
+            v_lines.append(f"• {codec} ({prof_str}) | {w}×{h} ({dar}) | {fps_val} FPS | {bit_depth} {chroma} | {hdr_tag}")
+            v_full.append(
+                f"Video #{idx}: {codec} | Profile: {prof_str} | {w}x{h} (DAR {dar}) | "
+                f"FPS: {fps_val} | Bit Depth: {bit_depth} | Chroma: {chroma} ({pix}) | "
+                f"Color: {cs}/{cp}/{ct or 'sdr'} | HDR: {hdr_tag} | Bitrate: {vb_str}{flag_str}"
+            )
         elif stype == "audio":
-            lang = (st.get("tags", {}) or {}).get("language", "und").upper()
+            lang = (st_tags.get("language") or "und").upper()
+            title = st_tags.get("title") or ""
             ch = st.get("channels", 2)
-            ch_str = "5.1" if ch == 6 else ("7.1" if ch == 8 else ("2.0" if ch == 2 else f"{ch}ch"))
-            ab = int(st.get("bit_rate") or 0)
+            ch_layout = st.get("channel_layout") or ("5.1" if ch == 6 else ("7.1" if ch == 8 else ("2.0" if ch == 2 else f"{ch}ch")))
+            sr = st.get("sample_rate") or "N/A"
+            ab = int(st.get("bit_rate") or st_tags.get("BPS") or 0)
             ab_str = f"{ab // 1000} kbps" if ab > 0 else "N/A"
-            a_lines.append(f"• [{lang}] {codec} | {ch_str} | {ab_str}")
+            prof = str(st.get("profile") or "")
+            codec_disp = f"{codec} ({prof})" if prof and prof.lower() != "unknown" else codec
+            t_disp = f" ({title})" if title else ""
+            a_lines.append(f"• [{lang}] {codec_disp} | {ch_layout} | {ab_str}{flag_str}")
+            a_full.append(
+                f"Audio #{idx}: [{lang}]{t_disp} | {codec_disp} | Channels: {ch} ({ch_layout}) | "
+                f"Sample Rate: {sr} Hz | Bitrate: {ab_str}{flag_str}"
+            )
         elif stype == "subtitle":
-            lang = (st.get("tags", {}) or {}).get("language", "und").upper()
-            s_lines.append(f"• [{lang}] {codec}")
+            lang = (st_tags.get("language") or "und").upper()
+            title = st_tags.get("title") or ""
+            t_disp = f" ({title})" if title else ""
+            s_lines.append(f"• [{lang}] {codec}{flag_str}")
+            s_full.append(f"Subtitle #{idx}: [{lang}]{t_disp} | Format: {codec}{flag_str}")
 
     summary = (
-        "<b>📊 ꜰɪʟᴇ & ᴠɪᴅᴇᴏ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b>\n\n"
+        "<b>📊 ꜰɪʟᴇ &amp; ᴠɪᴅᴇᴏ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ</b>\n\n"
         f"▸ <b>ꜰɪʟᴇ :</b> <code>{html.escape(filename)}</code>\n"
         f"▸ <b>ꜱɪᴢᴇ :</b> <code>{size_str}</code> | <b>ꜰᴏʀᴍᴀᴛ :</b> <code>{html.escape(container)}</code>\n"
-        f"▸ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{format_hhmmss(dur_sec)}</code> | <b>ʙɪᴛʀᴀᴛᴇ :</b> <code>{bitrate_str}</code>\n\n"
-        f"<b>🎬 ᴠɪᴅᴇᴏ sᴛʀᴇᴀᴍs ({len(v_lines)}):</b>\n"
-        + ("\n".join(f"<code>{html.escape(x)}</code>" for x in v_lines) if v_lines else "<code>None</code>")
-        + f"\n\n<b>🔊 ᴀᴜᴅɪᴏ sᴛʀᴇᴀᴍs ({len(a_lines)}):</b>\n"
+        f"▸ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{format_hhmmss(dur_sec)}</code> | <b>ʙɪᴛʀᴀᴛᴇ :</b> <code>{bitrate_str}</code>\n"
+        f"▸ <b>ᴄʜᴀᴘᴛᴇʀꜱ :</b> <code>{len(chapters)}</code> | <b>ᴀᴘᴘ :</b> <code>{html.escape(str(writing_app)[:40])}</code>\n\n"
+        f"<b>🎬 ᴠɪᴅᴇᴏ ({len(v_lines)}):</b>\n"
+        + ("\n".join(f"<code>{html.escape(x)}</code>" for x in v_lines[:4]) if v_lines else "<code>None</code>")
+        + f"\n\n<b>🔊 ᴀᴜᴅɪᴏ ({len(a_lines)}):</b>\n"
         + ("\n".join(f"<code>{html.escape(x)}</code>" for x in a_lines[:8]) if a_lines else "<code>None</code>")
-        + f"\n\n<b>💬 sᴜʙᴛɪᴛʟᴇ sᴛʀᴇᴀᴍs ({len(s_lines)}):</b>\n"
+        + f"\n\n<b>💬 ꜱᴜʙᴛɪᴛʟᴇꜱ ({len(s_lines)}):</b>\n"
         + ("\n".join(f"<code>{html.escape(x)}</code>" for x in s_lines[:8]) if s_lines else "<code>None</code>")
+        + "\n\n<i>📄 Complete uncut MediaInfo .txt attached below!</i>"
     )
+    if len(summary) > 3950:
+        summary = summary[:3900] + "\n...</i>"
 
-    raw_txt = (
-        f"NeX MediaInfo Report\n"
-        f"====================\n"
-        f"File: {filename}\n"
-        f"Size: {size_str} ({file_size} bytes)\n"
-        f"Container: {container}\n"
-        f"Duration: {format_hhmmss(dur_sec)} ({dur_sec:.2f}s)\n"
-        f"Bitrate: {bitrate_str}\n\n"
-        f"Video Streams ({len(v_lines)}):\n" + ("\n".join(v_lines) or "None") + "\n\n"
-        f"Audio Streams ({len(a_lines)}):\n" + ("\n".join(a_lines) or "None") + "\n\n"
-        f"Subtitle Streams ({len(s_lines)}):\n" + ("\n".join(s_lines) or "None") + "\n\n"
-        f"Raw ffprobe JSON:\n{json.dumps(data, indent=2)}\n"
-    )
+    raw_sections = [
+        "NeX MediaInfo Full Report",
+        "=========================",
+        f"File Name: {filename}",
+        f"File Size: {size_str} ({file_size} bytes)",
+        f"Container: {container}",
+        f"Duration: {format_hhmmss(dur_sec)} ({dur_sec:.2f}s)",
+        f"Overall Bitrate: {bitrate_str}",
+        f"Writing Application: {writing_app}",
+        f"Muxing Library: {muxing_lib}",
+        f"Chapters: {len(chapters)}",
+        "",
+        f"Video Streams ({len(v_full)}):",
+        *(v_full or ["None"]),
+        "",
+        f"Audio Streams ({len(a_full)}):",
+        *(a_full or ["None"]),
+        "",
+        f"Subtitle Streams ({len(s_full)}):",
+        *(s_full or ["None"]),
+        "",
+    ]
+    if mi_cli_text:
+        raw_sections.extend(["--- MediaInfo CLI Output ---", mi_cli_text, ""])
+    raw_sections.extend(["--- Raw ffprobe JSON ---", json.dumps(data, indent=2)])
+    raw_txt = "\n".join(raw_sections)
     return summary, raw_txt
 
 

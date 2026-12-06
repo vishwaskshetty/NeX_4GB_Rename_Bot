@@ -30,26 +30,99 @@ async def _safe(coro, default=None):
         return default
 
 
+HELP_TEXT_TOOLS = (
+    "<b>📚 NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ — Hᴇʟᴘ Gᴜɪᴅᴇ ⚡</b>\n\n"
+    "<b>Hᴏᴡ ᴛᴏ Uꜱᴇ:</b>\n"
+    "1. Sᴇɴᴅ ᴏʀ ꜰᴏʀᴡᴀʀᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ.\n"
+    "2. Cʜᴏᴏꜱᴇ ᴀ ᴛᴏᴏʟ ꜰʀᴏᴍ ᴛʜᴇ ɪɴʟɪɴᴇ ᴍᴇɴᴜ:\n\n"
+    "▸ 🎬 <b>Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ :</b> Exᴛʀᴀᴄᴛ ᴀɴʏ ᴛɪᴍᴇʟɪɴᴇ ᴄʟɪᴘ ɪɴ ᴏʀɪɢɪɴᴀʟ ǫᴜᴀʟɪᴛʏ (<code>00:10:00 - 00:10:30</code>).\n"
+    "▸ 📸 <b>Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ :</b> Cᴀᴘᴛᴜʀᴇ ᴄᴜꜱᴛᴏᴍ ᴛɪᴍᴇꜱᴛᴀᴍᴘꜱ ᴏʀ 5 ᴇᴠᴇɴʟʏ ꜱᴘᴀᴄᴇᴅ ʜᴅ ꜰʀᴀᴍᴇꜱ.\n"
+    "▸ 💧 <b>Cᴜꜱᴛᴏᴍ Wᴀᴛᴇʀᴍᴀʀᴋ :</b> Fʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ꜱɪɴɢʟᴇ-ᴘᴀꜱꜱ ᴡᴀᴛᴇʀᴍᴀʀᴋ (ᴍᴀx 1ᴍ/ᴄʟɪᴘ).\n"
+    "▸ 📊 <b>Fɪʟᴇ &amp; Vɪᴅᴇᴏ Iɴꜰᴏ :</b> Iɴꜱᴛᴀɴᴛ ꜰᴜʟʟ ᴍᴇᴅɪᴀɪɴꜰᴏ ꜱᴜᴍᴍᴀʀʏ + <code>.ᴛxᴛ</code> ᴇxᴘᴏʀᴛ.\n"
+    "▸ 💝 <b>Dᴏɴᴀᴛᴇ :</b> Sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴠɪᴀ UPI ᴏʀ Tᴇʟᴇɢʀᴀᴍ Sᴛᴀʀꜱ.\n\n"
+    "⚡ @Nex_bots | 💬 Sᴜᴘᴘᴏʀᴛ: @NexCRSupportbot"
+)
+
+ABOUT_TEXT_TOOLS = (
+    "<b>ℹ️ Aʙᴏᴜᴛ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡</b>\n\n"
+    "▸ <b>Bᴏᴛ :</b> NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ\n"
+    "▸ <b>Eɴɢɪɴᴇ :</b> Pʏʀᴏɢʀᴀᴍ + TɢCʀʏᴘᴛᴏ + FFᴍᴘᴇɢ + MᴇᴅɪᴀIɴꜰᴏ\n"
+    "▸ <b>Fᴇᴀᴛᴜʀᴇꜱ :</b> Oʀɪɢɪɴᴀʟ-Qᴜᴀʟɪᴛʏ Sᴀᴍᴘʟᴇꜱ, Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ, Fʀᴇᴇᴢᴇ-Fʀᴇᴇ Wᴀᴛᴇʀᴍᴀʀᴋ &amp; Fᴜʟʟ MᴇᴅɪᴀIɴꜰᴏ\n"
+    "▸ <b>Uᴘᴅᴀᴛᴇꜱ :</b> @Nex_bots\n"
+    "▸ <b>Sᴜᴘᴘᴏʀᴛ :</b> @NexCRSupportbot"
+)
+
+
+async def build_start_view(user_id: int, user_mention: str):
+    bot_settings = await _safe(db.get_bot_settings(), default={})
+    pub_rename_on = bool(bot_settings.get("public_rename_enabled", False))
+    is_owner = (user_id in Config.ADMIN)
+
+    if pub_rename_on:
+        text = (
+            f"👋 Hᴇʟʟᴏ {user_mention}!\n\n"
+            "Wᴇʟᴄᴏᴍᴇ ᴛᴏ NᴇX 4GB Rᴇɴᴀᴍᴇ &amp; Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡\n"
+            "A ꜰᴀꜱᴛ, ᴄʟᴇᴀɴ ᴄʟᴏᴜᴅ ᴍᴇᴅɪᴀ ᴘʀᴏᴄᴇꜱꜱᴏʀ ꜰᴏʀ Tᴇʟᴇɢʀᴀᴍ ꜰɪʟᴇꜱ.\n\n"
+            "✨ Aᴠᴀɪʟᴀʙʟᴇ Tᴏᴏʟꜱ :\n"
+            "▸ ⚡ 4GB+ Hɪɢʜ-Sᴘᴇᴇᴅ Rᴇɴᴀᴍɪɴɢ\n"
+            "▸ 🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)\n"
+            "▸ 📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)\n"
+            "▸ 💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)\n"
+            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ\n\n"
+            "📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!"
+        )
+    else:
+        text = (
+            f"👋 Hᴇʟʟᴏ {user_mention}!\n\n"
+            "Wᴇʟᴄᴏᴍᴇ ᴛᴏ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡\n"
+            "A ꜰᴀꜱᴛ, ᴄʟᴇᴀɴ ᴄʟᴏᴜᴅ ᴍᴇᴅɪᴀ ᴘʀᴏᴄᴇꜱꜱᴏʀ ꜰᴏʀ Tᴇʟᴇɢʀᴀᴍ ꜰɪʟᴇꜱ.\n\n"
+            "✨ Aᴠᴀɪʟᴀʙʟᴇ Tᴏᴏʟꜱ :\n"
+            "▸ 🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)\n"
+            "▸ 📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)\n"
+            "▸ 💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)\n"
+            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ\n\n"
+            "ℹ️ 4GB Rᴇɴᴀᴍᴇ ɪꜱ ᴛᴇᴍᴘᴏʀᴀʀɪʟʏ ᴘᴀᴜꜱᴇᴅ. Sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠ ᴛᴏ ʙʀɪɴɢ ɪᴛ ʙᴀᴄᴋ!\n"
+            "📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!"
+        )
+
+    rows = [
+        [
+            InlineKeyboardButton("📚 Hᴇʟᴘ Gᴜɪᴅᴇ", callback_data="help"),
+            InlineKeyboardButton("ℹ️ Aʙᴏᴜᴛ Bᴏᴛ", callback_data="about"),
+        ],
+        [
+            InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data="cb_donate"),
+            InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data="rate_open:0"),
+        ],
+    ]
+    if is_owner:
+        rows.append([
+            InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
+            InlineKeyboardButton("👑 Oᴡɴᴇʀ Cᴏɴᴛʀᴏʟ Pᴀɴᴇʟ", callback_data="owner_panel"),
+        ])
+    elif pub_rename_on:
+        rows.append([
+            InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
+        ])
+    return text, InlineKeyboardMarkup(rows)
+
+
 def build_start_keyboard(user_id: int) -> InlineKeyboardMarkup:
     rows = [
         [
-            InlineKeyboardButton('💎 Pʀᴇᴍɪᴜᴍ Pʟᴀɴꜱ', callback_data='open_plans'),
-            InlineKeyboardButton('🎁 Rᴇꜰᴇʀ & Eᴀʀɴ', callback_data='cb_referral')
+            InlineKeyboardButton("📚 Hᴇʟᴘ Gᴜɪᴅᴇ", callback_data="help"),
+            InlineKeyboardButton("ℹ️ Aʙᴏᴜᴛ Bᴏᴛ", callback_data="about"),
         ],
         [
-            InlineKeyboardButton('⚙️ Sᴇᴛᴛɪɴɢꜱ', callback_data='open_settings'),
-            InlineKeyboardButton('👤 Mʏ Pʀᴏꜰɪʟᴇ', callback_data='cb_user_profile')
+            InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data="cb_donate"),
+            InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data="rate_open:0"),
         ],
-        [
-            InlineKeyboardButton('📚 Hᴇʟᴘ Gᴜɪᴅᴇ', callback_data='help'),
-            InlineKeyboardButton('ℹ️ Aʙᴏᴜᴛ Bᴏᴛ', callback_data='about')
-        ],
-        [
-            InlineKeyboardButton('💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ', callback_data='cb_donate')
-        ]
     ]
     if user_id in Config.ADMIN:
-        rows.append([InlineKeyboardButton('👑 Oᴡɴᴇʀ Cᴏɴᴛʀᴏʟ Pᴀɴᴇʟ', callback_data='owner_panel')])
+        rows.append([
+            InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
+            InlineKeyboardButton("👑 Oᴡɴᴇʀ Cᴏɴᴛʀᴏʟ Pᴀɴᴇʟ", callback_data="owner_panel"),
+        ])
     return InlineKeyboardMarkup(rows)
 
 
@@ -282,11 +355,11 @@ async def start(client, message):
         except Exception:
             pass
 
-    button = build_start_keyboard(user_id)
+    start_text, button = await build_start_view(user_id, user.mention)
     if Config.START_PIC:
-        await message.reply_photo(Config.START_PIC, caption=Txt.START_TXT.format(user.mention), reply_markup=button)       
+        await message.reply_photo(Config.START_PIC, caption=start_text, reply_markup=button)
     else:
-        await message.reply_text(text=Txt.START_TXT.format(user.mention), reply_markup=button)
+        await message.reply_text(text=start_text, reply_markup=button)
 
 
 @Client.on_message(filters.private & filters.command(["refer", "referral"]))
@@ -326,10 +399,10 @@ async def cb_handler(client, query: CallbackQuery):
         except Exception:
             pass
         await query.answer()
-        button = build_start_keyboard(query.from_user.id)
+        start_text, button = await build_start_view(query.from_user.id, query.from_user.mention)
         await edit_message_content(
             query.message,
-            text=Txt.START_TXT.format(query.from_user.mention),
+            text=start_text,
             reply_markup=button
         )
     elif data == "cb_referral":
@@ -346,12 +419,16 @@ async def cb_handler(client, query: CallbackQuery):
         await edit_message_content(query.message, text=text, reply_markup=markup)
     elif data == "help":
         await query.answer()
+        bot_settings = await _safe(db.get_bot_settings(), default={})
+        show_set = (query.from_user.id in Config.ADMIN) or bool(bot_settings.get("public_rename_enabled", False))
+        row1 = [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate")]
+        if show_set:
+            row1.append(InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"))
         await edit_message_content(
             query.message,
-            text=Txt.HELP_TXT,
+            text=HELP_TEXT_TOOLS,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🖥️ Sᴇʀᴠᴇʀ Iɴꜰᴏ", callback_data="render"),
-                 InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings")],
+                row1,
                 [InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Sᴛᴀʀᴛ", callback_data="start"),
                  InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")]
             ])
@@ -360,12 +437,11 @@ async def cb_handler(client, query: CallbackQuery):
         await query.answer()
         await edit_message_content(
             query.message,
-            text=Txt.ABOUT_TXT,
+            text=ABOUT_TEXT_TOOLS,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🤝 Sᴘᴇᴄɪᴀʟ Fʀɪᴇɴᴅ @VenomBotz", url="https://t.me/VenomBotz")],
                 [InlineKeyboardButton("📢 Uᴘᴅᴀᴛᴇꜱ", url="https://t.me/Nex_bots"),
                  InlineKeyboardButton("💬 Sᴜᴘᴘᴏʀᴛ", url="https://t.me/NexCRSupportbot")],
-                [InlineKeyboardButton("🖥️ Sᴇʀᴠᴇʀ Iɴꜰᴏ", callback_data="render"),
+                [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate"),
                  InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Sᴛᴀʀᴛ", callback_data="start")],
                 [InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")]
             ]),
@@ -394,12 +470,11 @@ async def about_cmd(client, message):
             quote=True
         )
     await message.reply_text(
-        text=Txt.ABOUT_TXT,
+        text=ABOUT_TEXT_TOOLS,
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("🤝 Sᴘᴇᴄɪᴀʟ Fʀɪᴇɴᴅ @VenomBotz", url="https://t.me/VenomBotz")],
             [InlineKeyboardButton("📢 Uᴘᴅᴀᴛᴇꜱ", url="https://t.me/Nex_bots"),
              InlineKeyboardButton("💬 Sᴜᴘᴘᴏʀᴛ", url="https://t.me/NexCRSupportbot")],
-            [InlineKeyboardButton("🖥️ Sᴇʀᴠᴇʀ Iɴꜰᴏ", callback_data="render"),
+            [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate"),
              InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Sᴛᴀʀᴛ", callback_data="start")],
             [InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")]
         ]),
@@ -415,11 +490,15 @@ async def help_cmd(client, message):
             reply_markup=get_private_mode_markup(),
             quote=True
         )
+    bot_settings = await _safe(db.get_bot_settings(), default={})
+    show_set = (message.from_user.id in Config.ADMIN) or bool(bot_settings.get("public_rename_enabled", False))
+    row1 = [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate")]
+    if show_set:
+        row1.append(InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"))
     await message.reply_text(
-        text=Txt.HELP_TXT,
+        text=HELP_TEXT_TOOLS,
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("🖥️ Sᴇʀᴠᴇʀ Iɴꜰᴏ", callback_data="render"),
-             InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings")],
+            row1,
             [InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Sᴛᴀʀᴛ", callback_data="start"),
              InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")]
         ])
