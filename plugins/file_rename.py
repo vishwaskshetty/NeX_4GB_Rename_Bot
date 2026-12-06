@@ -194,6 +194,8 @@ async def rename_start(client, message):
             quote=True
         )
         return
+    if message.from_user and USER_STATE.get(message.from_user.id) == "track_collect":
+        return
     if message.chat and await is_duplicate_update(f"media_{message.chat.id}_{message.id}"):
         return
     file = message.document or message.video or message.audio
@@ -361,9 +363,9 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
             "<b>◈ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ 🗂️</b>\n\n"
             f"▸ <b>ꜰɪʟᴇ :</b> <code>{html.escape(filename)}</code>\n"
             f"▸ <b>ꜱɪᴢᴇ :</b> <code>{filesize}</code>\n\n"
-            "ℹ️ ʀᴇɴᴀᴍᴇ ɪs ᴄᴜʀʀᴇɴᴛʟʏ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ғᴏʀ ɴᴏᴡ.\n"
-            "💝 ᴡᴀɴᴛ 4ɢʙ ʀᴇɴᴀᴍᴇ ʙᴀᴄᴋ? sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴛᴏ ʜᴇʟᴘ ᴄᴏᴠᴇʀ ᴛᴇʟᴇɢʀᴀᴍ ᴘʀᴇᴍɪᴜᴍ & sᴇʀᴠᴇʀ ᴄᴏsᴛs!\n"
-            "ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ᴛʜᴇ ғʀᴇᴇ ᴛᴏᴏʟs ʙᴇʟᴏᴡ:"
+            "<b>ℹ️ ʀᴇɴᴀᴍᴇ ɪs ᴄᴜʀʀᴇɴᴛʟʏ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ғᴏʀ ɴᴏᴡ.</b>\n"
+            "<b>💝 ᴡᴀɴᴛ 4ɢʙ ʀᴇɴᴀᴍᴇ ʙᴀᴄᴋ? sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴛᴏ ʜᴇʟᴘ ᴄᴏᴠᴇʀ ᴛᴇʟᴇɢʀᴀᴍ ᴘʀᴇᴍɪᴜᴍ &amp; sᴇʀᴠᴇʀ ᴄᴏsᴛs!</b>\n"
+            "<b>ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ᴛʜᴇ ғʀᴇᴇ ᴛᴏᴏʟs ʙᴇʟᴏᴡ:</b>"
         )
         if is_video:
             buttons = [

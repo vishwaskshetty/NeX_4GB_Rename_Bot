@@ -213,10 +213,15 @@ async def settings_command(client, message):
 async def open_settings_cb(client, query: CallbackQuery):
     user_id = query.from_user.id
     from plugins.file_rename import USER_FILE_CONTEXT
-    f_id = query.matches[0].group(1) if query.matches and query.matches[0].groups() else None
-    file_msg_id = int(f_id) if f_id else USER_FILE_CONTEXT.get(user_id, {}).get("file_msg_id")
-    if file_msg_id:
-        USER_FILE_CONTEXT.setdefault(user_id, {})["file_msg_id"] = file_msg_id
+    if query.data == "open_settings":
+        file_msg_id = None
+        if user_id in USER_FILE_CONTEXT:
+            USER_FILE_CONTEXT[user_id].pop("file_msg_id", None)
+    else:
+        f_id = query.matches[0].group(1) if query.matches and query.matches[0].groups() else None
+        file_msg_id = int(f_id) if f_id else USER_FILE_CONTEXT.get(user_id, {}).get("file_msg_id")
+        if file_msg_id:
+            USER_FILE_CONTEXT.setdefault(user_id, {})["file_msg_id"] = file_msg_id
     text, markup = await build_settings_panel(user_id, file_msg_id=file_msg_id)
     await edit_message_content(query.message, text, reply_markup=markup)
     await query.answer()

@@ -33,23 +33,24 @@ async def _safe(coro, default=None):
 HELP_TEXT_TOOLS = (
     "<b>📚 NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ — Hᴇʟᴘ Gᴜɪᴅᴇ ⚡</b>\n\n"
     "<b>Hᴏᴡ ᴛᴏ Uꜱᴇ:</b>\n"
-    "1. Sᴇɴᴅ ᴏʀ ꜰᴏʀᴡᴀʀᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ.\n"
-    "2. Cʜᴏᴏꜱᴇ ᴀ ᴛᴏᴏʟ ꜰʀᴏᴍ ᴛʜᴇ ɪɴʟɪɴᴇ ᴍᴇɴᴜ:\n\n"
-    "▸ 🎬 <b>Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ :</b> Exᴛʀᴀᴄᴛ ᴀɴʏ ᴛɪᴍᴇʟɪɴᴇ ᴄʟɪᴘ ɪɴ ᴏʀɪɢɪɴᴀʟ ǫᴜᴀʟɪᴛʏ (<code>00:10:00 - 00:10:30</code>).\n"
-    "▸ 📸 <b>Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ :</b> Cᴀᴘᴛᴜʀᴇ ᴄᴜꜱᴛᴏᴍ ᴛɪᴍᴇꜱᴛᴀᴍᴘꜱ ᴏʀ 5 ᴇᴠᴇɴʟʏ ꜱᴘᴀᴄᴇᴅ ʜᴅ ꜰʀᴀᴍᴇꜱ.\n"
-    "▸ 💧 <b>Cᴜꜱᴛᴏᴍ Wᴀᴛᴇʀᴍᴀʀᴋ :</b> Fʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ꜱɪɴɢʟᴇ-ᴘᴀꜱꜱ ᴡᴀᴛᴇʀᴍᴀʀᴋ (ᴍᴀx 1ᴍ/ᴄʟɪᴘ).\n"
-    "▸ 📊 <b>Fɪʟᴇ &amp; Vɪᴅᴇᴏ Iɴꜰᴏ :</b> Iɴꜱᴛᴀɴᴛ ꜰᴜʟʟ ᴍᴇᴅɪᴀɪɴꜰᴏ ꜱᴜᴍᴍᴀʀʏ + <code>.ᴛxᴛ</code> ᴇxᴘᴏʀᴛ.\n"
-    "▸ 💝 <b>Dᴏɴᴀᴛᴇ :</b> Sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴠɪᴀ UPI ᴏʀ Tᴇʟᴇɢʀᴀᴍ Sᴛᴀʀꜱ.\n\n"
-    "⚡ @Nex_bots | 💬 Sᴜᴘᴘᴏʀᴛ: @NexCRSupportbot"
+    "<b>1. Sᴇɴᴅ ᴏʀ ꜰᴏʀᴡᴀʀᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ.</b>\n"
+    "<b>2. Cʜᴏᴏꜱᴇ ᴀ ᴛᴏᴏʟ ꜰʀᴏᴍ ᴛʜᴇ ɪɴʟɪɴᴇ ᴍᴇɴᴜ:</b>\n\n"
+    "▸ 🎬 <b>Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ : Exᴛʀᴀᴄᴛ ᴀɴʏ ᴛɪᴍᴇʟɪɴᴇ ᴄʟɪᴘ ɪɴ ᴏʀɪɢɪɴᴀʟ ǫᴜᴀʟɪᴛʏ.</b>\n"
+    "▸ 📸 <b>Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ : Cᴀᴘᴛᴜʀᴇ ᴄᴜꜱᴛᴏᴍ ᴛɪᴍᴇꜱᴛᴀᴍᴘꜱ ᴏʀ 5 ʜᴅ ꜰʀᴀᴍᴇꜱ.</b>\n"
+    "▸ 🎧 <b>Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ / Sᴜʙꜱ : Exᴛʀᴀᴄᴛ ᴀɴʏ ᴀᴜᴅɪᴏ ᴏʀ ꜱᴜʙᴛɪᴛʟᴇ ᴛʀᴀᴄᴋ.</b>\n"
+    "▸ 💧 <b>Cᴜꜱᴛᴏᴍ Wᴀᴛᴇʀᴍᴀʀᴋ : Fʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ꜱɪɴɢʟᴇ-ᴘᴀꜱꜱ ᴡᴀᴛᴇʀᴍᴀʀᴋ (ᴍᴀx 1ᴍ).</b>\n"
+    "▸ 📊 <b>Fɪʟᴇ Iɴꜰᴏ : Iɴꜱᴛᴀɴᴛ ꜰᴜʟʟ ᴍᴇᴅɪᴀɪɴꜰᴏ ꜱᴜᴍᴍᴀʀʏ + .ᴛxᴛ ᴇxᴘᴏʀᴛ.</b>\n"
+    "▸ 🔗 <b>Tʀᴀᴄᴋ Fɪʟᴇ Sʜᴀʀᴇ : Cʀᴇᴀᴛᴇ ᴛʀᴀᴄᴋᴀʙʟᴇ ꜱɪɴɢʟᴇ/ʙᴜʟᴋ ꜱʜᴀʀᴇ ʟɪɴᴋꜱ.</b>\n\n"
+    "<b>⚡ @Nex_bots | 💬 Sᴜᴘᴘᴏʀᴛ: @NexCRSupportbot</b>"
 )
 
 ABOUT_TEXT_TOOLS = (
     "<b>ℹ️ Aʙᴏᴜᴛ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡</b>\n\n"
-    "▸ <b>Bᴏᴛ :</b> NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ\n"
-    "▸ <b>Eɴɢɪɴᴇ :</b> Pʏʀᴏɢʀᴀᴍ + TɢCʀʏᴘᴛᴏ + FFᴍᴘᴇɢ + MᴇᴅɪᴀIɴꜰᴏ\n"
-    "▸ <b>Fᴇᴀᴛᴜʀᴇꜱ :</b> Oʀɪɢɪɴᴀʟ-Qᴜᴀʟɪᴛʏ Sᴀᴍᴘʟᴇꜱ, Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ, Fʀᴇᴇᴢᴇ-Fʀᴇᴇ Wᴀᴛᴇʀᴍᴀʀᴋ &amp; Fᴜʟʟ MᴇᴅɪᴀIɴꜰᴏ\n"
-    "▸ <b>Uᴘᴅᴀᴛᴇꜱ :</b> @Nex_bots\n"
-    "▸ <b>Sᴜᴘᴘᴏʀᴛ :</b> @NexCRSupportbot"
+    "▸ <b>Bᴏᴛ :</b> <b>NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ</b>\n"
+    "▸ <b>Eɴɢɪɴᴇ :</b> <b>Pʏʀᴏɢʀᴀᴍ + TɢCʀʏᴘᴛᴏ + FFᴍᴘᴇɢ + MᴇᴅɪᴀIɴꜰᴏ</b>\n"
+    "▸ <b>Fᴇᴀᴛᴜʀᴇꜱ :</b> <b>Sᴀᴍᴘʟᴇꜱ, Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ, Aᴜᴅɪᴏ/Sᴜʙ Exᴛʀᴀᴄᴛᴏʀ, Wᴀᴛᴇʀᴍᴀʀᴋ, MᴇᴅɪᴀIɴꜰᴏ &amp; Fɪʟᴇ Tʀᴀᴄᴋɪɴɢ</b>\n"
+    "▸ <b>Uᴘᴅᴀᴛᴇꜱ :</b> <b>@Nex_bots</b>\n"
+    "▸ <b>Sᴜᴘᴘᴏʀᴛ :</b> <b>@NexCRSupportbot</b>"
 )
 
 
@@ -67,36 +68,42 @@ async def build_start_view(user_id: int, user_mention: str):
 
     if pub_rename_on:
         text = (
-            f"👋 Hᴇʟʟᴏ {user_mention}!\n\n"
-            "Wᴇʟᴄᴏᴍᴇ ᴛᴏ NᴇX 4GB Rᴇɴᴀᴍᴇ &amp; Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡\n"
-            "A ꜰᴀꜱᴛ, ᴄʟᴇᴀɴ ᴄʟᴏᴜᴅ ᴍᴇᴅɪᴀ ᴘʀᴏᴄᴇꜱꜱᴏʀ ꜰᴏʀ Tᴇʟᴇɢʀᴀᴍ ꜰɪʟᴇꜱ.\n\n"
-            "✨ Aᴠᴀɪʟᴀʙʟᴇ Tᴏᴏʟꜱ :\n"
-            "▸ ⚡ 4GB+ Hɪɢʜ-Sᴘᴇᴇᴅ Rᴇɴᴀᴍɪɴɢ\n"
-            "▸ 🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)\n"
-            "▸ 📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)\n"
-            "▸ 🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ\n"
-            "▸ 💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)\n"
-            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ"
+            f"<b>👋 Hᴇʟʟᴏ {user_mention}!</b>\n\n"
+            "<b>Wᴇʟᴄᴏᴍᴇ ᴛᴏ NᴇX 4GB Rᴇɴᴀᴍᴇ &amp; Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡</b>\n"
+            "<b>A ꜰᴀꜱᴛ, ᴄʟᴇᴀɴ ᴄʟᴏᴜᴅ ᴍᴇᴅɪᴀ ᴘʀᴏᴄᴇꜱꜱᴏʀ ꜰᴏʀ Tᴇʟᴇɢʀᴀᴍ ꜰɪʟᴇꜱ.</b>\n\n"
+            "<b>✨ Aᴠᴀɪʟᴀʙʟᴇ Tᴏᴏʟꜱ :</b>\n"
+            "▸ <b>⚡ 4GB+ Hɪɢʜ-Sᴘᴇᴇᴅ Rᴇɴᴀᴍɪɴɢ</b>\n"
+            "▸ <b>🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)</b>\n"
+            "▸ <b>📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)</b>\n"
+            "▸ <b>🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ</b>\n"
+            "▸ <b>💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)</b>\n"
+            "▸ <b>📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ</b>\n"
+            "▸ <b>🔗 Tʀᴀᴄᴋᴇᴅ Fɪʟᴇ Sʜᴀʀᴇ (Sɪɴɢʟᴇ &amp; Bᴜʟᴋ)</b>"
             f"{rating_line}\n\n"
-            "📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!"
+            "<b>📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!</b>"
         )
     else:
         text = (
-            f"👋 Hᴇʟʟᴏ {user_mention}!\n\n"
-            "Wᴇʟᴄᴏᴍᴇ ᴛᴏ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡\n"
-            "A ꜰᴀꜱᴛ, ᴄʟᴇᴀɴ ᴄʟᴏᴜᴅ ᴍᴇᴅɪᴀ ᴘʀᴏᴄᴇꜱꜱᴏʀ ꜰᴏʀ Tᴇʟᴇɢʀᴀᴍ ꜰɪʟᴇꜱ.\n\n"
-            "✨ Aᴠᴀɪʟᴀʙʟᴇ Tᴏᴏʟꜱ :\n"
-            "▸ 🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)\n"
-            "▸ 📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)\n"
-            "▸ 🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ\n"
-            "▸ 💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)\n"
-            "▸ 📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ"
+            f"<b>👋 Hᴇʟʟᴏ {user_mention}!</b>\n\n"
+            "<b>Wᴇʟᴄᴏᴍᴇ ᴛᴏ NᴇX Mᴇᴅɪᴀ Tᴏᴏʟꜱ Bᴏᴛ ⚡</b>\n"
+            "<b>A ꜰᴀꜱᴛ, ᴄʟᴇᴀɴ ᴄʟᴏᴜᴅ ᴍᴇᴅɪᴀ ᴘʀᴏᴄᴇꜱꜱᴏʀ ꜰᴏʀ Tᴇʟᴇɢʀᴀᴍ ꜰɪʟᴇꜱ.</b>\n\n"
+            "<b>✨ Aᴠᴀɪʟᴀʙʟᴇ Tᴏᴏʟꜱ :</b>\n"
+            "▸ <b>🎬 Sᴀᴍᴘʟᴇ Vɪᴅᴇᴏ (Oʀɪɢɪɴᴀʟ Qᴜᴀʟɪᴛʏ)</b>\n"
+            "▸ <b>📸 Hᴅ Sᴄʀᴇᴇɴꜱʜᴏᴛꜱ (Cᴜꜱᴛᴏᴍ Tɪᴍᴇʟɪɴᴇ)</b>\n"
+            "▸ <b>🎧 Exᴛʀᴀᴄᴛ Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇꜱ</b>\n"
+            "▸ <b>💧 Cᴜꜱᴛᴏᴍ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ (Fʀᴇᴇᴢᴇ-Fʀᴇᴇ)</b>\n"
+            "▸ <b>📊 Fɪʟᴇ &amp; Vɪᴅᴇᴏ MᴇᴅɪᴀIɴꜰᴏ Exᴛʀᴀᴄᴛᴏʀ</b>\n"
+            "▸ <b>🔗 Tʀᴀᴄᴋᴇᴅ Fɪʟᴇ Sʜᴀʀᴇ (Sɪɴɢʟᴇ &amp; Bᴜʟᴋ)</b>"
             f"{rating_line}\n\n"
-            "ℹ️ 4GB Rᴇɴᴀᴍᴇ ɪꜱ ᴛᴇᴍᴘᴏʀᴀʀɪʟʏ ᴘᴀᴜꜱᴇᴅ. Sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠ ᴛᴏ ʙʀɪɴɢ ɪᴛ ʙᴀᴄᴋ!\n"
-            "📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!"
+            "<b>ℹ️ 4GB Rᴇɴᴀᴍᴇ ɪꜱ ᴛᴇᴍᴘᴏʀᴀʀɪʟʏ ᴘᴀᴜꜱᴇᴅ. Sᴜᴘᴘᴏʀᴛ ᴛʜᴇ ᴅᴇᴠ ᴛᴏ ʙʀɪɴɢ ɪᴛ ʙᴀᴄᴋ!</b>\n"
+            "<b>📤 Sᴇɴᴅ ᴀɴʏ ᴠɪᴅᴇᴏ, ᴅᴏᴄᴜᴍᴇɴᴛ, ᴏʀ ᴀᴜᴅɪᴏ ꜰɪʟᴇ ᴛᴏ ʙᴇɢɪɴ!</b>"
         )
 
     rows = [
+        [
+            InlineKeyboardButton("👤 Pʀᴏꜰɪʟᴇ", callback_data="open_profile"),
+            InlineKeyboardButton("🔗 Tʀᴀᴄᴋ Fɪʟᴇ Sʜᴀʀᴇ", callback_data="open_track_menu"),
+        ],
         [
             InlineKeyboardButton("📚 Hᴇʟᴘ Gᴜɪᴅᴇ", callback_data="help"),
             InlineKeyboardButton("ℹ️ Aʙᴏᴜᴛ Bᴏᴛ", callback_data="about"),
@@ -321,11 +328,18 @@ async def start(client, message):
         except Exception:
             pass
 
-    # Process Referral Deep Link
+    # Process Tracked File Share or Referral Deep Link
     text_parts = message.text.split(maxsplit=1)
-    if len(text_parts) > 1 and is_new:
+    if len(text_parts) > 1:
         param = text_parts[1].strip()
-        if param.startswith("ref_"):
+        if param.startswith("trk_"):
+            try:
+                from plugins.track_share import deliver_tracked_share
+                await deliver_tracked_share(client, user_id, param[4:])
+                return
+            except Exception as te:
+                print(f"Tracked share delivery error: {te}", flush=True)
+        if param.startswith("ref_") and is_new:
             try:
                 inviter_id = int(param.split("ref_")[1])
                 ok, res = await _safe(db.process_referral(inviter_id, user_id), default=(False, {}))
@@ -400,12 +414,12 @@ async def leaderboard_cmd(client, message):
     await message.reply_text(text, reply_markup=markup)
 
 
-@Client.on_callback_query(filters.regex(r"^(start|render|help|about|close|cb_leaderboard|cb_referral)$"))
+@Client.on_callback_query(filters.regex(r"^(start|back_home|render|help|about|close|cb_leaderboard|cb_referral)$"))
 async def cb_handler(client, query: CallbackQuery):
     if await is_duplicate_update(f"cb_{query.id}"):
         return
     data = query.data 
-    if data == "start":
+    if data in ("start", "back_home"):
         USER_STATE.pop(query.from_user.id, None)
         try:
             from plugins.file_rename import USER_RENAME_CACHE

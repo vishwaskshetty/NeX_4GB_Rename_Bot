@@ -13,6 +13,8 @@ from helper.utils import get_private_mode_markup
 
 _DB_TIMEOUT = 5  # seconds – max wait for any MongoDB call before fallback
 USER_FLOOD_TRACK = {}
+PENDING_DEEP_LINK = {}
+PENDING_FILE_MSG = {}
 _FSUB_CACHE = {}  # (user_id, channel) -> (bool, expires_at)
 _FSUB_CACHE_TTL = 300.0  # 5 minutes for subscribed users
 _FSUB_FAIL_TTL = 10.0   # 10 seconds for non-subscribed so retry is fast
@@ -192,15 +194,19 @@ async def force_sub_message_interceptor(client, message):
                 has_req = await _safe(db.has_fsub_request(chat_id_val, user_id), default=False)
             
             if not is_member and not has_req:
+                if message.text and message.text.startswith("/start "):
+                    PENDING_DEEP_LINK[user_id] = message.text.split(maxsplit=1)[1].strip()
+                elif message.document or message.video or message.audio:
+                    PENDING_FILE_MSG[user_id] = message
                 invite_link = await get_invite_link(client, fsub_channel, creates_join_request=True)
                 button = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("📢 Rᴇǫᴜᴇꜱᴛ ᴛᴏ Jᴏɪɴ Cʜᴀɴɴᴇʟ", url=invite_link)],
-                    [InlineKeyboardButton("🔄 Vᴇʀɪꜰʏ Jᴏɪɴ / Rᴇǫᴜᴇꜱᴛ", callback_data="check_sub")]
+                    [InlineKeyboardButton("📢 Jᴏɪɴ Cʜᴀɴɴᴇʟ", url=invite_link)],
+                    [InlineKeyboardButton("🔄 Vᴇʀɪꜰʏ / Tʀʏ Aɢᴀɪɴ", callback_data="check_sub")]
                 ])
                 await message.reply_text(
-                    f"👋 <b>Hᴇʟʟᴏ {message.from_user.mention}!</b>\n\n"
-                    f"⚠️ Pʟᴇᴀꜱᴇ ʀᴇǫᴜᴇꜱᴛ ᴛᴏ ᴊᴏɪɴ ᴏᴜʀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴜꜱᴇ <b>NeX 4GB Rename Bot</b>.\n\n"
-                    f"Cʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ʀᴇǫᴜᴇꜱᴛ, ᴛʜᴇɴ ᴛᴀᴘ <b>Vᴇʀɪꜰʏ Jᴏɪɴ / Rᴇǫᴜᴇꜱᴛ</b>!",
+                    f"<b>👋 Hᴇʟʟᴏ {message.from_user.mention}!</b>\n\n"
+                    f"<b>⚠️ Pʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴏᴜʀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴜꜱᴇ ᴛʜɪꜱ ʙᴏᴛ.</b>\n\n"
+                    f"<b>Cʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ʀᴇǫᴜᴇꜱᴛ, ᴛʜᴇɴ ᴛᴀᴘ Vᴇʀɪꜰʏ / Tʀʏ Aɢᴀɪɴ!</b>",
                     reply_markup=button,
                     quote=True
                 )
@@ -209,15 +215,19 @@ async def force_sub_message_interceptor(client, message):
         else:
             # Normal Mode: must be actual member
             if not await is_subscribed(client, user_id, fsub_channel):
+                if message.text and message.text.startswith("/start "):
+                    PENDING_DEEP_LINK[user_id] = message.text.split(maxsplit=1)[1].strip()
+                elif message.document or message.video or message.audio:
+                    PENDING_FILE_MSG[user_id] = message
                 invite_link = await get_invite_link(client, fsub_channel, creates_join_request=False)
                 button = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("📢 Jᴏɪɴ Uᴘᴅᴀᴛᴇꜱ Cʜᴀɴɴᴇʟ", url=invite_link)],
-                    [InlineKeyboardButton("🔄 Tʀʏ Aɢᴀɪɴ / Vᴇʀɪꜰʏ", callback_data="check_sub")]
+                    [InlineKeyboardButton("📢 Jᴏɪɴ Cʜᴀɴɴᴇʟ", url=invite_link)],
+                    [InlineKeyboardButton("🔄 Vᴇʀɪꜰʏ / Tʀʏ Aɢᴀɪɴ", callback_data="check_sub")]
                 ])
                 await message.reply_text(
-                    f"👋 <b>Hᴇʟʟᴏ {message.from_user.mention}!</b>\n\n"
-                    f"⚠️ Pʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴏᴜʀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴜꜱᴇ <b>NeX 4GB Rename Bot</b>.\n\n"
-                    f"Cʟɪᴄᴋ ᴛʜᴇ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ᴛᴏ ᴊᴏɪɴ, ᴛʜᴇɴ ᴄʟɪᴄᴋ <b>Tʀʏ Aɢᴀɪɴ / Vᴇʀɪꜰʏ</b>!",
+                    f"<b>👋 Hᴇʟʟᴏ {message.from_user.mention}!</b>\n\n"
+                    f"<b>⚠️ Pʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴏᴜʀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴜꜱᴇ ᴛʜɪꜱ ʙᴏᴛ.</b>\n\n"
+                    f"<b>Cʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ᴊᴏɪɴ, ᴛʜᴇɴ ᴛᴀᴘ Vᴇʀɪꜰʏ / Tʀʏ Aɢᴀɪɴ!</b>",
                     reply_markup=button,
                     quote=True
                 )
@@ -333,17 +343,27 @@ async def check_sub_callback_handler(client, query: CallbackQuery):
             await query.message.delete()
         except Exception:
             pass
-        await client.send_message(
-            chat_id=user_id,
-            text=(
-                "✅ <b>Tʜᴀɴᴋ ʏᴏᴜ ꜰᴏʀ ᴊᴏɪɴɪɴɢ / ʀᴇǫᴜᴇꜱᴛɪɴɢ!</b>\n\n"
-                "Your subscription is verified. You now have full access to <b>NeX 4GB Rename Bot</b>!\n\n"
-                "⚡ @Nex_bots"
-            ),
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
-                 InlineKeyboardButton("📖 Hᴇʟᴘ", callback_data="help")]
-            ])
-        )
+        deep_param = PENDING_DEEP_LINK.pop(user_id, None)
+        if deep_param and deep_param.startswith("trk_"):
+            try:
+                from plugins.track_share import deliver_tracked_share
+                await deliver_tracked_share(client, user_id, deep_param[4:])
+                return
+            except Exception as de:
+                print(f"Deep link resume error: {de}", flush=True)
+
+        pending_msg = PENDING_FILE_MSG.pop(user_id, None)
+        if pending_msg:
+            try:
+                from plugins.file_rename import rename_start
+                await rename_start(client, pending_msg)
+                return
+            except Exception as fe:
+                print(f"Pending file resume error: {fe}", flush=True)
+
+        import importlib
+        start_mod = importlib.import_module("plugins.start_&_cb")
+        s_text, s_markup = await start_mod.build_start_view(user_id, query.from_user.mention)
+        await client.send_message(chat_id=user_id, text=s_text, reply_markup=s_markup)
     else:
-        await query.answer("❌ Verification pending! Please join or request to join first.", show_alert=True)
+        await query.answer("❌ Verification pending! Please join the channel first.", show_alert=True)

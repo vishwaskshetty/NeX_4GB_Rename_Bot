@@ -213,6 +213,7 @@ class Database:
             total_watermarks_applied=0,
             total_metadata_applied=0,
             wm_used_seconds=0,
+            join_date=time.time(),
             referral_points=0,
             total_referrals=0,
             referral_rewards_claimed=0,
@@ -1684,6 +1685,64 @@ class Database:
         except Exception:
             pass
         return {"avg": 0.0, "count": 0}
+
+    # ==================== TRACKED FILE SHARE LINKS ====================
+    async def create_tracked_share(self, user_id: int, files: list, title: str = "") -> str:
+        import secrets
+        code_id = secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8]
+        doc = {
+            "_id": code_id,
+            "user_id": int(user_id),
+            "files": files or [],
+            "title": str(title or "").strip(),
+            "views": 0,
+            "unique_viewers": [],
+            "created_at": time.time(),
+        }
+        await self.db.tracked_shares.insert_one(doc)
+        return code_id
+
+    async def get_tracked_share(self, code_id: str) -> dict:
+        try:
+            return await self.db.tracked_shares.find_one({"_id": str(code_id)}) or {}
+        except Exception:
+            return {}
+
+    async def record_tracked_view(self, code_id: str, viewer_id: int):
+        try:
+            await self.db.tracked_shares.update_one(
+                {"_id": str(code_id)},
+                {"$inc": {"views": 1}, "$addToSet": {"unique_viewers": int(viewer_id)}},
+            )
+        except Exception:
+            pass
+
+    async def get_user_tracked_shares(self, user_id: int, limit: int = 20) -> list:
+        try:
+            cursor = self.db.tracked_shares.find({"user_id": int(user_id)}).sort("created_at", -1).limit(limit)
+            return await cursor.to_list(length=limit)
+        except Exception:
+            return []
+
+    async def delete_tracked_share(self, user_id: int, code_id: str) -> bool:
+        try:
+            res = await self.db.tracked_shares.delete_one({"_id": str(code_id), "user_id": int(user_id)})
+            return res.deleted_count > 0
+        except Exception:
+            return False
+
+    async def get_user_track_stats(self, user_id: int) -> dict:
+        try:
+            pipeline = [
+                {"$match": {"user_id": int(user_id)}},
+                {"$group": {"_id": None, "links": {"$sum": 1}, "views": {"$sum": "$views"}}},
+            ]
+            res = await self.db.tracked_shares.aggregate(pipeline).to_list(length=1)
+            if res:
+                return {"links": int(res[0].get("links", 0)), "views": int(res[0].get("views", 0))}
+        except Exception:
+            pass
+        return {"links": 0, "views": 0}
 
 
 db = Database(Config.DB_URL, Config.DB_NAME)
