@@ -26,6 +26,8 @@ from helper.utils import (
     progress_for_pyrogram,
     safe_reply_params,
     send_notice_and_schedule_delete,
+    safe_int,
+    safe_float,
 )
 from helper.fast_transfer import fast_download, _cleanup_memory
 from helper.ffmpeg_utils import (
@@ -132,91 +134,31 @@ async def _resolve_file_msg(client: Client, chat_id: int, user_id: int, f_id: in
 def _get_msg_duration(file_msg) -> int:
     if not file_msg:
         return 0
-
-
-async def _get_or_probe_duration(client: Client, user_id: int, file_msg) -> int:
-    dur = _get_msg_duration(file_msg)
-    if dur > 0:
-        return dur
-    cached_dur = int((USER_FILE_CONTEXT.get(user_id) or {}).get("duration") or 0)
-    if cached_dur > 0:
-        return cached_dur
-    media = getattr(file_msg, "document", None) or getattr(file_msg, "video", None) or getattr(file_msg, "audio", None)
-    file_size = int(getattr(media, "file_size", 0) or 0)
-    if file_size <= 0:
-        return 0
-    token = register_stream_token(client, file_msg, file_size)
-    try:
-        probed_dur, _, _ = await get_video_duration_and_dims(get_stream_url(token))
-        dur = int(probed_dur or 0)
-        if dur > 0:
-            USER_FILE_CONTEXT.setdefault(user_id, {})["duration"] = dur
-        return dur
-    except Exception:
-        return 0
-    finally:
-        unregister_stream_token(token)
-
-
-def _pick_random_sample_range(user_id: int, file_msg, dur: int) -> Tuple[float, float]:
-    dur = max(1, int(dur or 60))
-    if dur <= 30:
-        return 0.0, float(dur)
-    media = getattr(file_msg, "video", None) or getattr(file_msg, "document", None)
-    uniq = getattr(media, "file_unique_id", None) or str(getattr(file_msg, "id", 0))
-    key = f"{user_id}_{uniq}"
-    used = list(USED_SAMPLE_STARTS.get(key) or [])
-
-    min_s = max(0.0, dur * 0.10)
-    max_s = max(min_s, min(float(dur - 30), dur * 0.85))
-    if max_s <= min_s:
-        min_s, max_s = 0.0, float(max(0, dur - 30))
-
-    chosen = None
-    best_cand = None
-    best_dist = -1.0
-    for _ in range(30):
-        cand = round(random.uniform(min_s, max_s), 1)
-        min_dist = min((abs(cand - u) for u in used), default=999999.0)
-        if min_dist >= 60.0:
-            chosen = cand
-            break
-        if min_dist > best_dist:
-            best_dist = min_dist
-            best_cand = cand
-
-    if chosen is None:
-        chosen = best_cand if best_cand is not None else round(random.uniform(min_s, max_s), 1)
-    used.append(chosen)
-    if len(used) > 20:
-        used = used[-20:]
-    USED_SAMPLE_STARTS[key] = used
-    return chosen, min(float(dur), chosen + 30.0)
     if getattr(file_msg, "video", None):
-        return int(getattr(file_msg.video, "duration", 0) or 0)
+        return safe_int(getattr(file_msg.video, "duration", 0), 0)
     if getattr(file_msg, "document", None) and getattr(file_msg.document, "attributes", None):
         for attr in file_msg.document.attributes:
-            d = getattr(attr, "duration", 0)
-            if d:
-                return int(d)
+            d = safe_int(getattr(attr, "duration", 0), 0)
+            if d > 0:
+                return d
     return 0
 
 
 async def _get_or_probe_duration(client: Client, user_id: int, file_msg) -> int:
-    dur = _get_msg_duration(file_msg)
+    dur = safe_int(_get_msg_duration(file_msg), 0)
     if dur > 0:
         return dur
-    cached_dur = int((USER_FILE_CONTEXT.get(user_id) or {}).get("duration") or 0)
+    cached_dur = safe_int((USER_FILE_CONTEXT.get(user_id) or {}).get("duration"), 0)
     if cached_dur > 0:
         return cached_dur
     media = getattr(file_msg, "document", None) or getattr(file_msg, "video", None) or getattr(file_msg, "audio", None)
-    file_size = int(getattr(media, "file_size", 0) or 0)
+    file_size = safe_int(getattr(media, "file_size", 0), 0)
     if file_size <= 0:
         return 0
     token = register_stream_token(client, file_msg, file_size)
     try:
         probed_dur, _, _ = await get_video_duration_and_dims(get_stream_url(token))
-        dur = int(probed_dur or 0)
+        dur = safe_int(probed_dur, 0)
         if dur > 0:
             USER_FILE_CONTEXT.setdefault(user_id, {})["duration"] = dur
         return dur
@@ -360,7 +302,7 @@ async def pub_sample_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 async def _prepare_sample_with_audio_picker(
@@ -450,7 +392,7 @@ async def pub_sample_auto_cb(client: Client, query: CallbackQuery):
         )
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^smp_aud_(\d+)_(\d+)$"))
@@ -473,7 +415,7 @@ async def smp_aud_select_cb(client: Client, query: CallbackQuery):
         )
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^pub_sample_cust_(\d+)$"))
@@ -507,7 +449,7 @@ async def pub_sample_cust_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 # ==================== 2. SCREENSHOTS (AUTO + CUSTOM, IN-PLACE) ====================
@@ -545,7 +487,7 @@ async def pub_ss_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^pub_ss_cust_(\d+)$"))
@@ -578,7 +520,7 @@ async def pub_ss_cust_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^pub_ss_auto_(\d+)$"))
@@ -685,7 +627,7 @@ async def pub_extract_menu_cb(client: Client, query: CallbackQuery):
             )
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^ext_(a|s)_(one|all)_(\d+)(?:_(\d+))?$"))
@@ -764,7 +706,7 @@ async def pub_extract_run_cb(client: Client, query: CallbackQuery):
             await edit_message_content(ms, "❌ <b>Failed to extract selected track(s).</b>")
     except Exception as e:
         traceback.print_exc()
-        await edit_message_content(ms, f"❌ <b>Extraction Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+        await edit_message_content(ms, "<b>⚠️ Something went wrong while extracting tracks. Please try again!</b>")
     finally:
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
         ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
@@ -839,7 +781,7 @@ async def pub_wm_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 # ==================== 5. FILE & VIDEO INFO EXTRACTOR ====================
@@ -930,7 +872,7 @@ async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await edit_message_content(ms, f"❌ <b>MediaInfo Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+        await edit_message_content(ms, "<b>⚠️ Something went wrong while reading MediaInfo. Please try again!</b>")
     finally:
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
         ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
@@ -961,7 +903,7 @@ async def mediainfo_txt_cb(client: Client, query: CallbackQuery):
         await query.answer("📄 MediaInfo .txt exported!")
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Export failed: {e}", show_alert=True)
+        await query.answer("⚠️ Export failed. Please try again!", show_alert=True)
     finally:
         if os.path.exists(tmp_dir):
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1024,7 +966,7 @@ async def rate_open_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^req_feature$"))
@@ -1049,7 +991,7 @@ async def req_feature_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^send_feedback_only$"))
@@ -1073,7 +1015,7 @@ async def send_feedback_only_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^rate_star_([1-5])$"))
@@ -1112,7 +1054,7 @@ async def rate_star_cb(client: Client, query: CallbackQuery):
         await query.answer(f"Rated {rating}/5 ⭐")
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 async def _dump_to_log_channel(client: Client, user, kind_label: str, rating: Optional[int], message_text: str):
@@ -1176,7 +1118,7 @@ async def rate_skip_cb(client: Client, query: CallbackQuery):
         await query.answer("Feedback saved! ❤️")
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 # ==================== 7. INTERACTIVE INPUT ROUTER (GROUP 0) ====================
@@ -1318,7 +1260,7 @@ async def tools_state_input_handler(client: Client, message: Message):
     except Exception as e:
         traceback.print_exc()
         USER_STATE.pop(user_id, None)
-        await message.reply_text(f"❌ <b>Input Error:</b> <code>{html.escape(str(e)[:200])}</code>")
+        await message.reply_text("<b>⚠️ Invalid input or something went wrong. Please try again!</b>")
 
 
 # ==================== TASK RUNNERS (GUARANTEED CLEANUP) ====================
@@ -1404,7 +1346,7 @@ async def _run_sample_range_task(
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await ms.edit(f"❌ <b>Sample Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+        await ms.edit("<b>⚠️ Something went wrong while generating the sample. Please try again!</b>")
     finally:
         unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
@@ -1475,7 +1417,7 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await ms.edit(f"❌ <b>Screenshots Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+        await ms.edit("<b>⚠️ Something went wrong while capturing screenshots. Please try again!</b>")
     finally:
         unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
@@ -1606,7 +1548,7 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await ms.edit(f"❌ <b>Watermark Error:</b> <code>{html.escape(str(e)[:250])}</code>")
+        await ms.edit("<b>⚠️ Something went wrong while applying watermark. Please try again!</b>")
     finally:
         unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)

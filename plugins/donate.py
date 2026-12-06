@@ -68,7 +68,7 @@ async def donate_cmd(client, message: Message):
         await message.reply_text(text, reply_markup=markup)
     except Exception as e:
         traceback.print_exc()
-        await message.reply_text(f"❌ Error opening donation menu: <code>{e}</code>")
+        await message.reply_text("<b>⚠️ Something went wrong. Please try again!</b>")
 
 
 @Client.on_callback_query(filters.regex(r"^(?:donation|cb_donate|donate_from_file:(\d+))$"))
@@ -91,7 +91,7 @@ async def donate_cb(client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^donate_stars_(\d+)$"))
@@ -113,7 +113,7 @@ async def donate_stars_cb(client, query: CallbackQuery):
         await query.answer(f"⭐ Invoice for {stars} Stars sent!", show_alert=False)
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error creating donation invoice: {e}", show_alert=True)
+        await query.answer("⚠️ Could not create Stars invoice. Please try again!", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^donate_stars_custom$"))
@@ -139,7 +139,7 @@ async def donate_stars_custom_cb(client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
 @Client.on_message(

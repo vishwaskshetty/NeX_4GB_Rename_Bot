@@ -1068,15 +1068,15 @@ async def get_video_duration_and_dims(file_path: str) -> Tuple[int, int, int]:
                     metadata = extractMetadata(parser)
                     if metadata:
                         if not duration and metadata.has("duration"):
-                            duration = metadata.get("duration").seconds
+                            duration = getattr(metadata.get("duration"), "seconds", 0) or 0
                         if not width and metadata.has("width"):
-                            width = metadata.get("width")
+                            width = metadata.get("width") or 0
                         if not height and metadata.has("height"):
-                            height = metadata.get("height")
+                            height = metadata.get("height") or 0
         except Exception:
             pass
 
-    return int(duration), int(width), int(height)
+    return int(duration or 0), int(width or 0), int(height or 0)
 
 
 async def get_media_streams(file_path: str) -> Dict[str, list]:

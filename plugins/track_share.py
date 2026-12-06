@@ -66,7 +66,7 @@ async def profile_cmd(client: Client, message: Message):
         await message.reply_text(text, reply_markup=markup, **safe_reply_params(message.id))
     except Exception as e:
         traceback.print_exc()
-        await message.reply_text(f"<b>❌ Error:</b> <code>{html.escape(str(e)[:200])}</code>")
+        await message.reply_text("<b>⚠️ Something went wrong. Please try again!</b>")
 
 
 @Client.on_callback_query(filters.regex(r"^open_profile$"))
@@ -77,4 +77,4 @@ async def open_profile_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
-        await query.answer(f"❌ Error: {e}", show_alert=True)
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)

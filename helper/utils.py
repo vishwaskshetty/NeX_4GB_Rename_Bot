@@ -619,6 +619,24 @@ def apply_episode_template(filename: str, template: str) -> str:
     return res
 
 
+def safe_int(val, default: int = 0) -> int:
+    if val is None:
+        return default
+    try:
+        return int(float(val))
+    except (ValueError, TypeError):
+        return default
+
+
+def safe_float(val, default: float = 0.0) -> float:
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return default
+
+
 def get_private_mode_markup() -> InlineKeyboardMarkup:
     """Returns inline keyboard markup directing users to the public renamer bot."""
     return InlineKeyboardMarkup([
