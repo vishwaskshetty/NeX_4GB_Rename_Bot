@@ -47,6 +47,44 @@ def _wrap_nice(cmd: List[str]) -> List[str]:
     return cmd
 
 
+async def get_smart_audio_args(input_path: str, audio_idx: int = 0) -> Tuple[List[str], bool, bool]:
+    """
+    Probes the selected audio stream via ffprobe and returns (ffmpeg_audio_args, has_audio, was_transcoded).
+    - If aac/mp3 with <= 2 channels: -c:a copy
+    - Otherwise (eac3, ac3, dts, truehd, flac, opus, or >2 channels): -c:a aac -b:a 192k -ac 2
+    - If 0 audio streams: ([], False, False)
+    """
+    cmd = [
+        "ffprobe", "-v", "quiet",
+        "-select_streams", f"a:{int(audio_idx)}",
+        "-show_entries", "stream=codec_name,channels",
+        "-of", "json",
+        input_path,
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await proc.communicate()
+        if not stdout:
+            return [], False, False
+        data = json.loads(stdout.decode("utf-8", errors="ignore"))
+        streams = data.get("streams", []) or []
+        if not streams:
+            return [], False, False
+        st = streams[0]
+        codec = str(st.get("codec_name") or "").lower()
+        channels = int(st.get("channels") or 2)
+        if codec in ("aac", "mp3") and channels <= 2:
+            return ["-c:a", "copy"], True, False
+        return ["-c:a", "aac", "-b:a", "192k", "-ac", "2"], True, True
+    except Exception as e:
+        logger.warning(f"get_smart_audio_args error: {e}")
+        return ["-c:a", "aac", "-b:a", "192k", "-ac", "2"], True, True
+
+
 async def inject_metadata(input_path: str, output_path: str, meta_text: str) -> bool:
     """
     Losslessly injects custom metadata tags into container and audio/video/subtitle streams.
@@ -243,7 +281,7 @@ async def apply_video_watermark(
             "-i", wm_ready_path,
             "-filter_complex", f"[0:v][1:v]overlay={coords_img}:shortest=1:format=auto[outv]",
             "-map", "[outv]",
-            "-map", "0:a?",
+            "-map", "0:a:0?",
             "-map", "0:s?"
         ]
     else:
@@ -271,9 +309,13 @@ async def apply_video_watermark(
             "-i", input_path,
             "-vf", vf_filter,
             "-map", "0:v:0",
-            "-map", "0:a?",
+            "-map", "0:a:0?",
             "-map", "0:s?"
         ]
+
+    smart_audio_args, has_audio, _ = await get_smart_audio_args(input_path, 0)
+    if not has_audio:
+        filter_args = [x for x in filter_args if x not in ("-map", "0:a:0?")]
 
     def get_encoder_options(use_gpu: bool) -> Tuple[List[str], str]:
         if use_gpu:
@@ -282,7 +324,7 @@ async def apply_video_watermark(
                 "-preset", "p1",
                 "-rc", "vbr",
                 "-cq", "24",
-                "-c:a", "copy",
+                *smart_audio_args,
                 "-c:s", "copy",
                 "-movflags", "+faststart"
             ], "🎮 NVIDIA NVENC GPU"
@@ -293,7 +335,7 @@ async def apply_video_watermark(
                 "-crf", "26",
                 "-tune", "fastdecode",
                 "-x264-params", "no-mbtree=1:rc-lookahead=0:aq-mode=0",
-                "-c:a", "copy",
+                *smart_audio_args,
                 "-c:s", "copy",
                 "-threads", "0",
                 "-movflags", "+faststart"
@@ -706,6 +748,8 @@ async def apply_smart_interval_watermark(
 
     # 5. Matching codec, profile & encoder
     use_gpu = await check_nvenc_support()
+    smart_audio_args, has_audio, _ = await get_smart_audio_args(input_path, 0)
+    audio_map = ["-map", "0:a:0?"] if has_audio else []
     if is_hevc:
         v_codec = "hevc_nvenc" if use_gpu else "libx265"
     else:
@@ -807,13 +851,14 @@ async def apply_smart_interval_watermark(
                     "-t", f"{seg_dur:.6f}",
                     "-avoid_negative_ts", "make_zero",
                     "-map", "0:v:0",
-                    "-map", "0:a?",
+                    *audio_map,
                     "-sn",
                     "-c:v", "copy",
                 ]
                 if use_ts:
                     cmd.extend(["-bsf:v", bsf_name])
-                cmd.extend(["-c:a", "copy"])
+                if has_audio:
+                    cmd.extend(smart_audio_args)
                 if use_ts:
                     cmd.extend(["-f", "mpegts"])
                 else:
@@ -831,10 +876,10 @@ async def apply_smart_interval_watermark(
                         "-avoid_negative_ts", "make_zero",
                         "-filter_complex", f"[0:v][1:v]overlay={coords_img}:shortest=1:format=auto[outv]",
                         "-map", "[outv]",
-                        "-map", "0:a?",
+                        *audio_map,
                         "-sn",
                         *enc_params,
-                        "-c:a", "copy",
+                        *smart_audio_args,
                         "-reset_timestamps", "1",
                     ]
                 else:
@@ -847,10 +892,10 @@ async def apply_smart_interval_watermark(
                         "-avoid_negative_ts", "make_zero",
                         "-vf", vf_filter,
                         "-map", "0:v:0",
-                        "-map", "0:a?",
+                        *audio_map,
                         "-sn",
                         *enc_params,
-                        "-c:a", "copy",
+                        *smart_audio_args,
                         "-reset_timestamps", "1",
                     ]
                 if use_ts:
@@ -1223,6 +1268,9 @@ async def apply_clip_watermark(
     op = max(0.1, min(1.0, float(opacity if opacity is not None else 0.78)))
     is_img = bool(wm_type == "image" and image_path and os.path.exists(image_path) and os.path.getsize(image_path) > 0)
 
+    smart_audio_args, has_audio, _ = await get_smart_audio_args(input_path, 0)
+    audio_map = ["-map", "0:a:0?"] if has_audio else []
+
     wm_ready_path = None
     try:
         if is_img:
@@ -1251,15 +1299,14 @@ async def apply_clip_watermark(
                 "-i", wm_ready_path,
                 "-filter_complex", f"[0:v][1:v]overlay={coords_img}:shortest=1:format=auto[outv]",
                 "-map", "[outv]",
-                "-map", "0:a?",
+                *audio_map,
                 "-c:v", "libx264",
                 "-preset", "ultrafast",
                 "-crf", "23",
                 "-pix_fmt", "yuv420p",
                 "-r", str(src_fps),
                 "-vsync", "cfr",
-                "-c:a", "aac",
-                "-b:a", "128k",
+                *smart_audio_args,
                 "-movflags", "+faststart",
                 output_path,
             ]
@@ -1290,15 +1337,14 @@ async def apply_clip_watermark(
                 "-i", input_path,
                 "-vf", vf_filter,
                 "-map", "0:v:0",
-                "-map", "0:a?",
+                *audio_map,
                 "-c:v", "libx264",
                 "-preset", "ultrafast",
                 "-crf", "23",
                 "-pix_fmt", "yuv420p",
                 "-r", str(src_fps),
                 "-vsync", "cfr",
-                "-c:a", "aac",
-                "-b:a", "128k",
+                *smart_audio_args,
                 "-movflags", "+faststart",
                 output_path,
             ]
@@ -1326,18 +1372,29 @@ async def apply_clip_watermark(
                 pass
 
 
-async def generate_sample_range(input_path: str, output_path: str, start_sec: float, end_sec: float) -> Tuple[bool, str]:
+async def generate_sample_range(
+    input_path: str,
+    output_path: str,
+    start_sec: float,
+    end_sec: float,
+    audio_idx: int = 0,
+) -> Tuple[bool, str, bool]:
     """
-    Exports a timeline sample clip in exact original quality with zero re-encoding.
+    Exports a timeline sample clip in original video quality with smart Telegram-compatible audio.
+    Returns (ok, error_msg, was_audio_transcoded).
     """
     clip_dur = max(1.0, float(end_sec) - float(start_sec))
+    smart_audio_args, has_audio, was_transcoded = await get_smart_audio_args(input_path, audio_idx)
+    audio_map = ["-map", f"0:a:{int(audio_idx)}?"] if has_audio else []
     cmd = [
         "ffmpeg", "-y",
         "-ss", f"{float(start_sec):.3f}",
         "-i", input_path,
         "-t", f"{clip_dur:.3f}",
-        "-map", "0",
-        "-c", "copy",
+        "-map", "0:v:0",
+        *audio_map,
+        "-c:v", "copy",
+        *smart_audio_args,
         "-avoid_negative_ts", "make_zero",
         "-movflags", "+faststart",
         output_path,
@@ -1352,12 +1409,12 @@ async def generate_sample_range(input_path: str, output_path: str, start_sec: fl
         err_text = err_bytes.decode("utf-8", errors="ignore") if err_bytes else ""
         if proc.returncode != 0:
             print(f"❌ [SAMPLE RANGE] FFmpeg failed ({proc.returncode}):\n{err_text[-800:]}", flush=True)
-            return False, err_text[-400:]
+            return False, err_text[-400:], was_transcoded
         ok = os.path.exists(output_path) and os.path.getsize(output_path) > 0
-        return ok, "" if ok else "Empty sample file produced"
+        return ok, "" if ok else "Empty sample file produced", was_transcoded
     except Exception as e:
         traceback.print_exc()
-        return False, str(e)
+        return False, str(e), False
 
 
 async def generate_screenshots_at_timestamps(input_path: str, output_dir: str, timestamps: List[float]) -> List[str]:

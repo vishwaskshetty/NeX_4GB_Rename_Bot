@@ -240,14 +240,114 @@ async def pub_sample_cb(client: Client, query: CallbackQuery):
         await query.answer(f"❌ Error: {e}", show_alert=True)
 
 
+async def _prepare_sample_with_audio_picker(
+    client: Client,
+    ui_msg: Message,
+    user_id: int,
+    f_id: int,
+    start_sec: Optional[float],
+    end_sec: Optional[float],
+    auto_middle: bool = False,
+    is_callback: bool = True,
+):
+    file_msg = await _resolve_file_msg(client, ui_msg.chat.id, user_id, f_id)
+    if not file_msg:
+        if is_callback:
+            return await edit_message_content(ui_msg, "❌ <b>Media file expired or not found. Please resend it.</b>")
+        return await ui_msg.reply_text("❌ <b>Media file expired or not found. Please resend it.</b>")
+
+    media = file_msg.document or file_msg.video
+    filename = getattr(media, "file_name", None) or "video.mkv"
+    file_size = getattr(media, "file_size", 0) or 0
+
+    status_msg = (
+        await edit_message_content(ui_msg, "<b>🔍 ᴄʜᴇᴄᴋɪɴɢ ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋꜱ... ⏳</b>")
+        if is_callback
+        else await ui_msg.reply_text("<b>🔍 ᴄʜᴇᴄᴋɪɴɢ ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋꜱ... ⏳</b>")
+    ) or ui_msg
+
+    audio_tracks = []
+    token = register_stream_token(client, file_msg, file_size)
+    try:
+        tracks = await list_extractable_tracks(get_stream_url(token))
+        audio_tracks = tracks.get("audio", [])
+    except Exception:
+        audio_tracks = []
+    finally:
+        unregister_stream_token(token)
+
+    if not audio_tracks:
+        try:
+            tracks = await _probe_tracks_fast(client, file_msg, user_id, file_size, filename)
+            audio_tracks = tracks.get("audio", [])
+        except Exception:
+            audio_tracks = []
+
+    if len(audio_tracks) >= 2:
+        TOOL_CTX[user_id] = {
+            "f_id": f_id,
+            "start_sec": start_sec,
+            "end_sec": end_sec,
+            "auto_middle": auto_middle,
+        }
+        rows = []
+        for t in audio_tracks[:10]:
+            lbl = f"🎧 {t['a_idx']+1}. [{t['lang']}] {t['codec'].upper()} {t['channels']}"
+            rows.append([InlineKeyboardButton(lbl[:30], callback_data=f"smp_aud_{f_id}_{t['a_idx']}")])
+        rows.append([
+            InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"pub_sample_{f_id}"),
+            InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close"),
+        ])
+        return await edit_message_content(
+            status_msg,
+            f"<b>🎧 Sᴇʟᴇᴄᴛ Aᴜᴅɪᴏ Tʀᴀᴄᴋ ꜰᴏʀ Sᴀᴍᴘʟᴇ ({len(audio_tracks)} Tʀᴀᴄᴋꜱ):</b>\n\n"
+            "<b>ᴛᴀᴘ ᴛʜᴇ ᴀᴜᴅɪᴏ ʟᴀɴɢᴜᴀɢᴇ ʏᴏᴜ ᴡᴀɴᴛ ɪɴ ʏᴏᴜʀ ꜱᴀᴍᴘʟᴇ ᴠɪᴅᴇᴏ:</b>",
+            reply_markup=InlineKeyboardMarkup(rows),
+        )
+
+    if not is_callback:
+        try:
+            await status_msg.delete()
+        except Exception:
+            pass
+    return await _run_sample_range_task(
+        client, ui_msg, user_id, f_id, start_sec=start_sec, end_sec=end_sec, auto_middle=auto_middle, audio_idx=0
+    )
+
+
 @Client.on_callback_query(filters.regex(r"^pub_sample_auto_(\d+)$"))
 async def pub_sample_auto_cb(client: Client, query: CallbackQuery):
     try:
         user_id = query.from_user.id
         f_id = int(query.matches[0].group(1))
         USER_STATE.pop(user_id, None)
-        await query.answer("🎲 Extracting 30s Middle Sample...")
-        await _run_sample_range_task(client, query.message, user_id, f_id, start_sec=None, end_sec=None, auto_middle=True)
+        await query.answer("🎲 Checking audio tracks...")
+        await _prepare_sample_with_audio_picker(
+            client, query.message, user_id, f_id, start_sec=None, end_sec=None, auto_middle=True, is_callback=True
+        )
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Error: {e}", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^smp_aud_(\d+)_(\d+)$"))
+async def smp_aud_select_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        f_id = int(query.matches[0].group(1))
+        a_idx = int(query.matches[0].group(2))
+        ctx = TOOL_CTX.pop(user_id, {}) or {}
+        await query.answer(f"🎧 Using Audio Track #{a_idx + 1}...")
+        await _run_sample_range_task(
+            client,
+            query.message,
+            user_id,
+            f_id,
+            start_sec=ctx.get("start_sec"),
+            end_sec=ctx.get("end_sec"),
+            auto_middle=bool(ctx.get("auto_middle", False)),
+            audio_idx=a_idx,
+        )
     except Exception as e:
         traceback.print_exc()
         await query.answer(f"❌ Error: {e}", show_alert=True)
@@ -1029,7 +1129,9 @@ async def tools_state_input_handler(client: Client, message: Message):
                 )
             USER_STATE.pop(user_id, None)
             TOOL_CTX.pop(user_id, None)
-            return await _run_sample_range_task(client, message, user_id, f_id, start_sec, end_sec)
+            return await _prepare_sample_with_audio_picker(
+                client, message, user_id, f_id, start_sec=start_sec, end_sec=end_sec, auto_middle=False, is_callback=False
+            )
 
         if state == "waiting_ss_times":
             tokens = [t.strip() for t in re.split(r"[,\s]+", text_val) if t.strip()]
@@ -1098,6 +1200,7 @@ async def _run_sample_range_task(
     start_sec: Optional[float],
     end_sec: Optional[float],
     auto_middle: bool = False,
+    audio_idx: int = 0,
 ):
     file_msg = await _resolve_file_msg(client, reply_target.chat.id, user_id, f_id)
     if not file_msg:
@@ -1115,7 +1218,7 @@ async def _run_sample_range_task(
     ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
     input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
     base_name, _ = os.path.splitext(filename)
-    sample_path = os.path.join(work_dir, f"sample_{base_name}.mkv")
+    sample_path = os.path.join(work_dir, f"sample_{base_name}.mp4")
     stream_token = register_stream_token(client, file_msg, file_size)
     stream_url = get_stream_url(stream_token)
 
@@ -1134,24 +1237,31 @@ async def _run_sample_range_task(
             return await ms.edit(f"❌ <b>Requested end ({format_hhmmss(end_sec)}) exceeds video duration ({format_hhmmss(actual_dur)}).</b>")
 
         await ms.edit(f"<b>🎬 ᴄᴜᴛᴛɪɴɢ sᴀᴍᴘʟᴇ ({format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}) ᴠɪᴀ ꜱᴛʀᴇᴀᴍ... ⚡</b>")
-        ok, err_msg = await generate_sample_range(stream_url, sample_path, start_sec, end_sec)
+        ok, err_msg, was_transcoded = await generate_sample_range(stream_url, sample_path, start_sec, end_sec, audio_idx=audio_idx)
         if not ok:
             await ms.edit("<b>📥 ꜱᴛʀᴇᴀᴍ ꜱᴇᴇᴋ ꜰᴀʟʟʙᴀᴄᴋ: ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ ꜰᴀꜱᴛ...</b>")
             if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴀᴍᴘʟᴇ... 📥</b>", user_tier):
                 return await ms.edit("❌ <b>Download failed. Please try again.</b>")
-            ok, err_msg = await generate_sample_range(input_path, sample_path, start_sec, end_sec)
+            ok, err_msg, was_transcoded = await generate_sample_range(input_path, sample_path, start_sec, end_sec, audio_idx=audio_idx)
         if not ok:
             return await ms.edit(f"❌ <b>Sample extraction failed:</b> <code>{html.escape(err_msg)}</code>")
 
         await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ sᴀᴍᴘʟᴇ...</b>")
         s_dur, s_w, s_h = await get_video_duration_and_dims(sample_path)
+        aac_line = "<b>🔊 Aᴜᴅɪᴏ: Cᴏɴᴠᴇʀᴛᴇᴅ ᴛᴏ Tᴇʟᴇɢʀᴀᴍ-ᴄᴏᴍᴘᴀᴛɪʙʟᴇ AAC</b>\n" if was_transcoded else ""
+        audio_note = (
+            f"{aac_line}"
+            "<b>🔊 Nᴏᴛᴇ: Iꜰ ᴛʜᴇʀᴇ ɪs ɴᴏ sᴏᴜɴᴅ ɪɴ Tᴇʟᴇɢʀᴀᴍ, ᴛʜᴇ sᴏᴜʀᴄᴇ ꜰɪʟᴇ ᴜsᴇs ᴀɴ ᴜɴsᴜᴘᴘᴏʀᴛᴇᴅ ᴀᴜᴅɪᴏ ꜰᴏʀᴍᴀᴛ (EAC3/AC3/DTS). "
+            "Pʟᴀʏ ɪᴛ ɪɴ VLC ᴏʀ MX Pʟᴀʏᴇʀ ꜰᴏʀ ꜰᴜʟʟ ᴀᴜᴅɪᴏ!</b>"
+        )
         await client.send_video(
             chat_id=user_id,
             video=sample_path,
             caption=(
                 f"🎬 <b>Original-Quality Sample</b>\n"
                 f"⏱ <code>{format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}</code>\n"
-                f"📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots"
+                f"📁 <code>{html.escape(filename)}</code>\n\n"
+                f"{audio_note}\n\n⚡ @Nex_bots"
             ),
             duration=s_dur or int(end_sec - start_sec),
             width=s_w or 1280,
