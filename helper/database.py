@@ -414,6 +414,7 @@ class Database:
         if not user:
             res = {
                 "thumbnail": None,
+                "thumb_enabled": True,
                 "caption": None,
                 "bottom_caption": None,
                 "prefix": None,
@@ -432,6 +433,7 @@ class Database:
             return res
         res = {
             "thumbnail": user.get('file_id', None),
+            "thumb_enabled": bool(user.get('thumb_enabled', True)),
             "caption": user.get('caption', None),
             "bottom_caption": user.get('bottom_caption', None),
             "prefix": user.get('prefix', None),
@@ -1024,6 +1026,14 @@ class Database:
     reset_watermark_settings = reset_watermark
 
     # ==================== SAMPLE VIDEO SETTINGS ====================
+    async def get_thumb_enabled(self, user_id: int) -> bool:
+        user = await self.col.find_one({'_id': int(user_id)}, {'thumb_enabled': 1})
+        return bool(user.get('thumb_enabled', True)) if user else True
+
+    async def set_thumb_enabled(self, user_id: int, status: bool):
+        await self.col.update_one({'_id': int(user_id)}, {'$set': {'thumb_enabled': bool(status)}}, upsert=True)
+        _cache_invalidate(f"user_settings:{user_id}")
+
     async def get_sample_settings(self, user_id: int) -> dict:
         user = await self.col.find_one({'_id': int(user_id)})
         if not user:

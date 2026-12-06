@@ -28,6 +28,7 @@ from helper.utils import (
     send_notice_and_schedule_delete,
     safe_int,
     safe_float,
+    prepare_crisp_thumbnail,
 )
 from helper.fast_transfer import fast_download, _cleanup_memory
 from helper.ffmpeg_utils import (
@@ -54,6 +55,8 @@ TOOL_CTX = ExpiringStateDict(DEFAULT_TTL=600.0)
 MEDIAINFO_CACHE = ExpiringStateDict(DEFAULT_TTL=600.0)
 FEEDBACK_CTX = ExpiringStateDict(DEFAULT_TTL=600.0)
 USED_SAMPLE_STARTS = ExpiringStateDict(DEFAULT_TTL=3600.0)
+SAMPLE_WM_TOGGLE = ExpiringStateDict(DEFAULT_TTL=3600.0)
+USED_SS_TIMESTAMPS = ExpiringStateDict(DEFAULT_TTL=3600.0)
 
 WM_LIFETIME_LIMIT_SEC = 300
 WM_PER_CLIP_LIMIT_SEC = 60
@@ -204,6 +207,65 @@ def _pick_random_sample_range(user_id: int, file_msg, dur: int) -> Tuple[float, 
     return chosen, min(float(dur), chosen + 30.0)
 
 
+def _pick_random_ss_timestamps(user_id: int, file_msg, dur: int, count: int = 5) -> List[float]:
+    dur = max(1, safe_int(dur, 300))
+    count = max(1, min(10, safe_int(count, 5)))
+    media = getattr(file_msg, "video", None) or getattr(file_msg, "document", None)
+    uniq = getattr(media, "file_unique_id", None) or str(getattr(file_msg, "id", 0))
+    key = f"{user_id}_{uniq}"
+    used = list(USED_SS_TIMESTAMPS.get(key) or [])
+
+    start_bound = max(1.0, dur * 0.04)
+    end_bound = max(start_bound + 1.0, dur * 0.96)
+    span = end_bound - start_bound
+    seg_len = span / float(count)
+
+    chosen_list: List[float] = []
+    for i in range(count):
+        seg_s = start_bound + i * seg_len
+        seg_e = min(end_bound, seg_s + seg_len * 0.92)
+        if seg_e <= seg_s:
+            seg_e = seg_s + 0.5
+        best_cand = round(random.uniform(seg_s, seg_e), 1)
+        best_dist = -1.0
+        min_target = max(5.0, seg_len * 0.25)
+        for _ in range(15):
+            cand = round(random.uniform(seg_s, seg_e), 1)
+            dist = min((abs(cand - u) for u in used), default=999999.0)
+            if dist >= min_target:
+                best_cand = cand
+                break
+            if dist > best_dist:
+                best_dist = dist
+                best_cand = cand
+        chosen_list.append(min(float(dur - 0.5), max(0.5, best_cand)))
+
+    chosen_list = sorted(set(chosen_list))
+    used.extend(chosen_list)
+    if len(used) > 50:
+        used = used[-50:]
+    USED_SS_TIMESTAMPS[key] = used
+    return chosen_list
+
+
+async def _prepare_user_thumb(client: Client, user_id: int, work_dir: str) -> Optional[str]:
+    try:
+        settings = await db.get_user_settings(user_id)
+        if not settings.get("thumb_enabled", True):
+            return None
+        thumb_id = settings.get("thumbnail")
+        if not thumb_id:
+            return None
+        raw_path = os.path.join(work_dir, "raw_thumb.jpg")
+        dl = await client.download_media(thumb_id, file_name=raw_path)
+        if dl and os.path.exists(dl) and os.path.getsize(dl) > 0:
+            crisp_path = os.path.join(work_dir, "thumb.jpg")
+            return prepare_crisp_thumbnail(dl, crisp_path)
+    except Exception:
+        pass
+    return None
+
+
 async def _download_with_fallback(client, file_msg, dest_path, status_msg, tag: str, user_tier: int):
     start_time = time.time()
     dl_ok = False
@@ -283,24 +345,58 @@ async def pub_sample_cb(client: Client, query: CallbackQuery):
         dur_str = format_hhmmss(dur) if dur > 0 else "Unknown"
         TOOL_CTX[user_id] = {"file_msg_id": f_id, "chat_id": query.message.chat.id, "duration": dur}
 
+        wm_info = await db.get_watermark(user_id)
+        has_wm = bool(wm_info.get("text") or wm_info.get("image_id")) or (user_id in Config.ADMIN)
+        if user_id not in SAMPLE_WM_TOGGLE:
+            SAMPLE_WM_TOGGLE[user_id] = bool(wm_info.get("enabled", False)) if has_wm else False
+        wm_on = bool(SAMPLE_WM_TOGGLE.get(user_id, False))
+
+        rows = [
+            [
+                InlineKeyboardButton("🎲 Aᴜᴛᴏ (Nᴇᴡ 30s)", callback_data=f"pub_sample_auto_{f_id}"),
+                InlineKeyboardButton("⏱ Cᴜsᴛᴏᴍ Tɪᴍᴇ", callback_data=f"pub_sample_cust_{f_id}"),
+            ]
+        ]
+        if has_wm:
+            rows.append([
+                InlineKeyboardButton(
+                    f"💧 Sᴀᴍᴘʟᴇ + Wᴍ: {'✅ ON' if wm_on else '❌ OFF'}",
+                    callback_data=f"pub_sample_wm_tog_{f_id}",
+                )
+            ])
+        rows.append([
+            InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
+            InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close"),
+        ])
+
         await edit_message_content(
             query.message,
             "<b>🎬 sᴀᴍᴘʟᴇ ᴠɪᴅᴇᴏ (ᴏʀɪɢɪɴᴀʟ ǫᴜᴀʟɪᴛʏ)</b>\n\n"
-            f"▸ <b>⏱ ᴛᴏᴛᴀʟ ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur_str}</code>\n\n"
-            "<b>ᴄʜᴏᴏsᴇ ᴀᴜᴛᴏ (ɴᴇᴡ 30s) ᴏʀ ᴄᴜsᴛᴏᴍ ᴛɪᴍᴇʟɪɴᴇ:</b>",
-            reply_markup=InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton("🎲 Aᴜᴛᴏ (Nᴇᴡ 30s)", callback_data=f"pub_sample_auto_{f_id}"),
-                    InlineKeyboardButton("⏱ Cᴜsᴛᴏᴍ Tɪᴍᴇ", callback_data=f"pub_sample_cust_{f_id}"),
-                ],
-                [
-                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
-                    InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close"),
-                ],
-            ]),
+            f"▸ <b>⏱ ᴛᴏᴛᴀʟ ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur_str}</code>\n"
+            + (f"▸ <b>💧 ᴡᴀᴛᴇʀᴍᴀʀᴋ ᴏɴ sᴀᴍᴘʟᴇ :</b> <b>{'✅ ON' if wm_on else '❌ OFF'}</b>\n" if has_wm else "")
+            + "\n<b>ᴄʜᴏᴏsᴇ ᴀᴜᴛᴏ (ɴᴇᴡ 30s) ᴏʀ ᴄᴜsᴛᴏᴍ ᴛɪᴍᴇʟɪɴᴇ:</b>",
+            reply_markup=InlineKeyboardMarkup(rows),
         )
         await query.answer()
     except Exception as e:
+        traceback.print_exc()
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^pub_sample_wm_tog_(\d+)$"))
+async def pub_sample_wm_tog_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        f_id = int(query.matches[0].group(1))
+        wm_info = await db.get_watermark(user_id)
+        if not (wm_info.get("text") or wm_info.get("image_id")) and (user_id not in Config.ADMIN):
+            return await query.answer("⚠️ Please set a watermark text or PNG logo in /settings first!", show_alert=True)
+        cur = bool(SAMPLE_WM_TOGGLE.get(user_id, wm_info.get("enabled", False)))
+        new_val = not cur
+        SAMPLE_WM_TOGGLE[user_id] = new_val
+        await query.answer(f"💧 Sample Watermark {'Enabled ✅' if new_val else 'Disabled ❌'}")
+        await pub_sample_cb(client, query)
+    except Exception:
         traceback.print_exc()
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
@@ -472,10 +568,17 @@ async def pub_ss_cb(client: Client, query: CallbackQuery):
             query.message,
             "<b>📸 ʜᴅ sᴄʀᴇᴇɴsʜᴏᴛs (ᴏʀɪɢɪɴᴀʟ ʀᴇsᴏʟᴜᴛɪᴏɴ)</b>\n\n"
             f"▸ <b>⏱ ᴛᴏᴛᴀʟ ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur_str}</code>\n\n"
-            "ᴄʜᴏᴏsᴇ ᴀᴜᴛᴏ (5 ꜰʀᴀᴍᴇs) ᴏʀ ᴄᴜsᴛᴏᴍ ᴛɪᴍᴇsᴛᴀᴍᴘs:",
+            "<b>ᴄʜᴏᴏsᴇ ʜᴏᴡ ᴍᴀɴʏ ꜰʀᴀᴍᴇs ᴛᴏ ᴄᴀᴘᴛᴜʀᴇ (ꜰʀᴇꜱʜ ꜰʀᴀᴍᴇꜱ ᴇᴠᴇʀʏ ᴛɪᴍᴇ):</b>",
             reply_markup=InlineKeyboardMarkup([
                 [
-                    InlineKeyboardButton("🎲 Aᴜᴛᴏ (5 Sᴄʀᴇᴇɴs)", callback_data=f"pub_ss_auto_{f_id}"),
+                    InlineKeyboardButton("📸 4 Sᴄʀᴇᴇɴꜱ", callback_data=f"pub_ss_cnt_{f_id}_4"),
+                    InlineKeyboardButton("📸 6 Sᴄʀᴇᴇɴꜱ", callback_data=f"pub_ss_cnt_{f_id}_6"),
+                ],
+                [
+                    InlineKeyboardButton("📸 8 Sᴄʀᴇᴇɴꜱ", callback_data=f"pub_ss_cnt_{f_id}_8"),
+                    InlineKeyboardButton("📸 10 Sᴄʀᴇᴇɴꜱ", callback_data=f"pub_ss_cnt_{f_id}_10"),
+                ],
+                [
                     InlineKeyboardButton("⏱ Cᴜsᴛᴏᴍ Tɪᴍᴇ", callback_data=f"pub_ss_cust_{f_id}"),
                 ],
                 [
@@ -523,13 +626,27 @@ async def pub_ss_cust_cb(client: Client, query: CallbackQuery):
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
+@Client.on_callback_query(filters.regex(r"^pub_ss_cnt_(\d+)_(4|6|8|10)$"))
+async def pub_ss_cnt_cb(client: Client, query: CallbackQuery):
+    try:
+        user_id = query.from_user.id
+        USER_STATE.pop(user_id, None)
+        f_id = int(query.matches[0].group(1))
+        count = int(query.matches[0].group(2))
+        await query.answer(f"📸 Extracting {count} fresh HD screenshots...")
+        await _run_screenshots_task(client, query.message, user_id, f_id, timestamps=None, count=count)
+    except Exception:
+        traceback.print_exc()
+        await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
+
+
 @Client.on_callback_query(filters.regex(r"^pub_ss_auto_(\d+)$"))
 async def pub_ss_auto_cb(client: Client, query: CallbackQuery):
     user_id = query.from_user.id
     USER_STATE.pop(user_id, None)
     f_id = int(query.matches[0].group(1))
-    await query.answer("📸 Extracting 5 evenly spaced HD screenshots...")
-    await _run_screenshots_task(client, query.message, user_id, f_id, timestamps=None)
+    await query.answer("📸 Extracting 5 fresh HD screenshots...")
+    await _run_screenshots_task(client, query.message, user_id, f_id, timestamps=None, count=5)
 
 
 # ==================== 3. AUDIO & SUBTITLES EXTRACTOR ====================
@@ -1305,33 +1422,92 @@ async def _run_sample_range_task(
         elif actual_dur > 0 and end_sec > actual_dur:
             return await ms.edit(f"❌ <b>Requested end ({format_hhmmss(end_sec)}) exceeds video duration ({format_hhmmss(actual_dur)}).</b>")
 
-        await ms.edit(f"<b>🎬 ᴄᴜᴛᴛɪɴɢ sᴀᴍᴘʟᴇ ({format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}) ᴠɪᴀ ꜱᴛʀᴇᴀᴍ... ⚡</b>")
-        ok, err_msg, was_transcoded = await generate_sample_range(stream_url, sample_path, start_sec, end_sec, audio_idx=audio_idx)
-        if not ok:
-            await ms.edit("<b>📥 ꜱᴛʀᴇᴀᴍ ꜱᴇᴇᴋ ꜰᴀʟʟʙᴀᴄᴋ: ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ ꜰᴀꜱᴛ...</b>")
-            if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴀᴍᴘʟᴇ... 📥</b>", user_tier):
-                return await ms.edit("❌ <b>Download failed. Please try again.</b>")
-            ok, err_msg, was_transcoded = await generate_sample_range(input_path, sample_path, start_sec, end_sec, audio_idx=audio_idx)
+        wm_info = await db.get_watermark(user_id)
+        has_wm = bool(wm_info.get("text") or wm_info.get("image_id")) or (user_id in Config.ADMIN)
+        use_wm = bool(SAMPLE_WM_TOGGLE.get(user_id, wm_info.get("enabled", False) if has_wm else False)) and bool(wm_info.get("text") or wm_info.get("image_id"))
+
+        if use_wm:
+            wm_type = wm_info.get("type", "text")
+            wm_text = wm_info.get("text") or "@Nex_bots"
+            logo_path = None
+            if wm_type == "image" and wm_info.get("image_id"):
+                logo_target = os.path.join(work_dir, "wm_logo.png")
+                try:
+                    dl_logo = await client.download_media(wm_info.get("image_id"), file_name=logo_target)
+                    if dl_logo and os.path.exists(dl_logo):
+                        logo_path = dl_logo
+                except Exception:
+                    wm_type = "text"
+            else:
+                wm_type = "text"
+
+            clip_dur = max(1.0, float(end_sec) - float(start_sec))
+            await ms.edit(f"<b>💧 ᴄᴜᴛᴛɪɴɢ + ᴡᴀᴛᴇʀᴍᴀʀᴋɪɴɢ sᴀᴍᴘʟᴇ ({format_hhmmss(start_sec)} - {format_hhmmss(end_sec)})... ⚡</b>")
+            ok, err_msg = await apply_clip_watermark(
+                input_path=stream_url,
+                output_path=sample_path,
+                start_sec=start_sec,
+                dur_sec=clip_dur,
+                text=wm_text,
+                wm_type=wm_type,
+                image_path=logo_path,
+                position=wm_info.get("position", "top_left"),
+                opacity=wm_info.get("opacity", 0.78),
+                color=wm_info.get("color", "white"),
+                size=wm_info.get("size", 28),
+                audio_idx=audio_idx,
+            )
+            was_transcoded = False
+            if not ok:
+                await ms.edit("<b>📥 ꜱᴛʀᴇᴀᴍ ꜱᴇᴇᴋ ꜰᴀʟʟʙᴀᴄᴋ: ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ ꜰᴀꜱᴛ...</b>")
+                if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴀᴍᴘʟᴇ... 📥</b>", user_tier):
+                    return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+                ok, err_msg = await apply_clip_watermark(
+                    input_path=input_path,
+                    output_path=sample_path,
+                    start_sec=start_sec,
+                    dur_sec=clip_dur,
+                    text=wm_text,
+                    wm_type=wm_type,
+                    image_path=logo_path,
+                    position=wm_info.get("position", "top_left"),
+                    opacity=wm_info.get("opacity", 0.78),
+                    color=wm_info.get("color", "white"),
+                    size=wm_info.get("size", 28),
+                    audio_idx=audio_idx,
+                )
+        else:
+            await ms.edit(f"<b>🎬 ᴄᴜᴛᴛɪɴɢ sᴀᴍᴘʟᴇ ({format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}) ᴠɪᴀ ꜱᴛʀᴇᴀᴍ... ⚡</b>")
+            ok, err_msg, was_transcoded = await generate_sample_range(stream_url, sample_path, start_sec, end_sec, audio_idx=audio_idx)
+            if not ok:
+                await ms.edit("<b>📥 ꜱᴛʀᴇᴀᴍ ꜱᴇᴇᴋ ꜰᴀʟʟʙᴀᴄᴋ: ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ ꜰᴀꜱᴛ...</b>")
+                if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴀᴍᴘʟᴇ... 📥</b>", user_tier):
+                    return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+                ok, err_msg, was_transcoded = await generate_sample_range(input_path, sample_path, start_sec, end_sec, audio_idx=audio_idx)
         if not ok:
             return await ms.edit(f"❌ <b>Sample extraction failed:</b> <code>{html.escape(err_msg)}</code>")
 
         await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ sᴀᴍᴘʟᴇ...</b>")
         s_dur, s_w, s_h = await get_video_duration_and_dims(sample_path)
-        sent_sample = await client.send_video(
-            chat_id=user_id,
-            video=sample_path,
-            caption=(
-                f"🎬 <b>Original-Quality Sample</b>\n"
+        thumb_path = await _prepare_user_thumb(client, user_id, work_dir)
+        send_kwargs = {
+            "chat_id": user_id,
+            "video": sample_path,
+            "caption": (
+                f"🎬 <b>{'Watermarked Sample' if use_wm else 'Original-Quality Sample'}</b>\n"
                 f"⏱ <code>{format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}</code>\n"
                 f"📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots"
             ),
-            duration=s_dur or int(end_sec - start_sec),
-            width=s_w or 1280,
-            height=s_h or 720,
-            supports_streaming=True,
-            progress=progress_for_pyrogram,
-            progress_args=("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ sᴀᴍᴘʟᴇ...</b>", ms, time.time(), client, user_tier),
-        )
+            "duration": s_dur or int(end_sec - start_sec),
+            "width": s_w or 1280,
+            "height": s_h or 720,
+            "supports_streaming": True,
+            "progress": progress_for_pyrogram,
+            "progress_args": ("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ sᴀᴍᴘʟᴇ...</b>", ms, time.time(), client, user_tier),
+        }
+        if thumb_path:
+            send_kwargs["thumb"] = thumb_path
+        sent_sample = await client.send_video(**send_kwargs)
         try:
             await ms.delete()
         except Exception:
@@ -1356,7 +1532,7 @@ async def _run_sample_range_task(
         _cleanup_memory(client, getattr(client, "app_4gb", None) or app_4gb)
 
 
-async def _run_screenshots_task(client: Client, reply_target: Message, user_id: int, f_id: int, timestamps: Optional[List[float]]):
+async def _run_screenshots_task(client: Client, reply_target: Message, user_id: int, f_id: int, timestamps: Optional[List[float]], count: int = 5):
     file_msg = await _resolve_file_msg(client, reply_target.chat.id, user_id, f_id)
     if not file_msg:
         return await reply_target.reply_text("❌ <b>Media message not found. Please resend the file.</b>")
@@ -1382,8 +1558,7 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
             actual_dur, _, _ = await get_video_duration_and_dims(stream_url)
         dur = actual_dur or 300
         if not timestamps:
-            step = dur / 6.0
-            timestamps = [round(step * i, 2) for i in range(1, 6)]
+            timestamps = _pick_random_ss_timestamps(user_id, file_msg, dur, count=count)
         else:
             timestamps = [ts for ts in timestamps if 0 <= ts <= dur]
             if not timestamps:
@@ -1521,21 +1696,25 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
 
         await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>")
         s_dur, s_w, s_h = await get_video_duration_and_dims(out_path)
-        sent_wm = await client.send_video(
-            chat_id=user_id,
-            video=out_path,
-            caption=(
+        thumb_path = await _prepare_user_thumb(client, user_id, work_dir)
+        wm_send_kwargs = {
+            "chat_id": user_id,
+            "video": out_path,
+            "caption": (
                 f"💧 <b>Watermarked Clip ({int(round(clip_dur))}s)</b>\n"
                 f"⏱ <code>{format_hhmmss(start_sec)} - {format_hhmmss(start_sec + clip_dur)}</code>"
                 f"{quota_cap}\n\n⚡ @Nex_bots"
             ),
-            duration=s_dur or int(round(clip_dur)),
-            width=s_w or 1280,
-            height=s_h or 720,
-            supports_streaming=True,
-            progress=progress_for_pyrogram,
-            progress_args=("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>", ms, time.time(), client, user_tier),
-        )
+            "duration": s_dur or int(round(clip_dur)),
+            "width": s_w or 1280,
+            "height": s_h or 720,
+            "supports_streaming": True,
+            "progress": progress_for_pyrogram,
+            "progress_args": ("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>", ms, time.time(), client, user_tier),
+        }
+        if thumb_path:
+            wm_send_kwargs["thumb"] = thumb_path
+        sent_wm = await client.send_video(**wm_send_kwargs)
         try:
             await ms.delete()
         except Exception:

@@ -470,14 +470,13 @@ def build_rename_choice_menu(file_msg_id: int, final_name: str, upload_type: str
     buttons = [
         [
             InlineKeyboardButton("⚡ Only Rename (Fast)", callback_data=f"rchoice_fast_{file_msg_id}"),
-            InlineKeyboardButton("⚡ Smart Watermark (Every 10m)", callback_data=f"rchoice_smart_{file_msg_id}")
-        ],
-        [
             InlineKeyboardButton("💧 Full Watermark", callback_data=f"rchoice_wm_{file_msg_id}"),
-            InlineKeyboardButton(f"🔄 Watermark: {wm_status}", callback_data=f"rchoice_toggle_{file_msg_id}")
         ],
         [
+            InlineKeyboardButton(f"🔄 Watermark: {wm_status}", callback_data=f"rchoice_toggle_{file_msg_id}"),
             InlineKeyboardButton(format_btn_label, callback_data=f"rchoice_fmt_{file_msg_id}"),
+        ],
+        [
             InlineKeyboardButton("❌ Cancel", callback_data=f"rchoice_cancel_{file_msg_id}")
         ]
     ]
@@ -487,7 +486,6 @@ def build_rename_choice_menu(file_msg_id: int, final_name: str, upload_type: str
         f"▸ <b>Wᴀᴛᴇʀᴍᴀʀᴋ Sᴛᴀᴛᴜꜱ :</b> <b>{wm_status}</b>\n"
         f"▸ <b>Oᴜᴛᴘᴜᴛ Tʏᴘᴇ :</b> <b>{'📄 Document' if upload_type == 'document' else '🎬 Video'}</b>\n\n"
         "<i>⚡ <b>Only Rename (Fast):</b> Instant stream-copy / zero-disk mode.\n"
-        "⚡ <b>Smart Watermark:</b> Burns logo/text every 10m for 10s (2-3 min total speed).\n"
         "💧 <b>Full Watermark:</b> Burns logo/text continuously into all frames.</i>\n\n"
         "⚡ @Nex_bots"
     )
@@ -1948,7 +1946,8 @@ async def execute_rename_pipeline(
                     pass
 
             async def _prepare_thumb():
-                c_thumb = await db.get_thumbnail(user_id)
+                thumb_on = await db.get_thumb_enabled(user_id)
+                c_thumb = (await db.get_thumbnail(user_id)) if thumb_on else None
                 media = file_msg.document or file_msg.video or file_msg.audio
                 target_file_id = None
                 if c_thumb:

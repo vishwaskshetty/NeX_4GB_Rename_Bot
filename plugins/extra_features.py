@@ -78,14 +78,20 @@ async def build_settings_panel(user_id: int, file_msg_id: int = None):
     show_public_settings = (not pub_rename_on) and ((not is_owner) or preview_pub_on)
 
     if show_public_settings:
+        thumb_on = bool(settings.get("thumb_enabled", True))
+        thumb_tog_lbl = f"🖼️ Tʜᴜᴍʙ: {'✅' if thumb_on else '❌'}"
+        wm_tog_lbl = f"💧 Wᴀᴛᴇʀᴍᴀʀᴋ: {'✅' if wm['enabled'] else '❌'}"
+        meta_tog_lbl = f"🏷️ Mᴇᴛᴀᴅᴀᴛᴀ: {'✅' if settings['metadata_bool'] else '❌'}"
         text = (
             "<b>◈ Uꜱᴇʀ Sᴇᴛᴛɪɴɢꜱ ⚙️</b>\n\n"
             f"▸ <b>🎬 Sᴀᴍᴘʟᴇ Tɪᴍᴇ :</b> <code>{sample_status}</code>\n"
             f"▸ <b>📸 Sᴄʀᴇᴇɴꜱ Cᴏᴜɴᴛ :</b> <code>{ss_status}</code>\n"
             f"▸ <b>💧 Wᴀᴛᴇʀᴍᴀʀᴋ :</b> {wm_status}\n"
+            f"▸ <b>🏷️ Mᴇᴛᴀᴅᴀᴛᴀ :</b> {meta_status}\n"
+            f"▸ <b>🖼️ Tʜᴜᴍʙɴᴀɪʟ :</b> <code>{thumb_status}</code> ({'✅' if thumb_on else '❌'})\n"
             f"▸ <b>📄 Uᴘʟᴏᴀᴅ Mᴏᴅᴇ :</b> <code>{upload_mode}</code>\n\n"
-            "<i>Tap any option below to customize:</i>\n\n"
-            "⚡ @Nex_bots"
+            "<b><i>Tap any option below to customize:</i></b>\n\n"
+            "<b>⚡ @Nex_bots</b>"
         )
         kb = [
             [
@@ -93,14 +99,23 @@ async def build_settings_panel(user_id: int, file_msg_id: int = None):
                 InlineKeyboardButton("📸 Sᴄʀᴇᴇɴs Cᴏᴜɴᴛ", callback_data="set_cycle_ss"),
             ],
             [
-                InlineKeyboardButton("💧 Wᴀᴛᴇʀᴍᴀʀᴋ", callback_data=f"file_wm_settings:{file_msg_id}" if file_msg_id else "cb_watermark"),
-                InlineKeyboardButton("📄 Uᴘʟᴏᴀᴅ Mᴏᴅᴇ", callback_data="cb_upload_mode_cycle"),
+                InlineKeyboardButton(wm_tog_lbl, callback_data=f"file_wm_settings:{file_msg_id}" if file_msg_id else "cb_watermark"),
+                InlineKeyboardButton(meta_tog_lbl, callback_data="cb_metadata"),
             ],
             [
+                InlineKeyboardButton("🖼️ Sᴇᴛ Tʜᴜᴍʙ", callback_data="cb_set_thumb"),
+                InlineKeyboardButton(thumb_tog_lbl, callback_data="cb_toggle_thumb"),
+            ],
+            [
+                InlineKeyboardButton("👁️ Vɪᴇᴡ Tʜᴜᴍʙ", callback_data="set_view_thumb"),
+                InlineKeyboardButton("🗑️ Dᴇʟ Tʜᴜᴍʙ", callback_data="set_del_thumb"),
+            ],
+            [
+                InlineKeyboardButton(f"📄 Mᴏᴅᴇ: {upload_mode}", callback_data="cb_upload_mode_cycle"),
                 InlineKeyboardButton("🔄 Rᴇꜰʀᴇsʜ", callback_data=f"file_settings:{file_msg_id}" if file_msg_id else "open_settings"),
-                InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{file_msg_id}" if file_msg_id else "start"),
             ],
             [
+                InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{file_msg_id}" if file_msg_id else "back_home"),
                 InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close"),
             ],
         ]
@@ -125,16 +140,14 @@ async def build_settings_panel(user_id: int, file_msg_id: int = None):
         "⚡ @Nex_bots | 💬 Sᴜᴘᴘᴏʀᴛ: @NexCRSupportbot"
     )
 
+    meta_btn = InlineKeyboardButton(f"🏷️ Mᴇᴛᴀᴅᴀᴛᴀ: {meta_status}", callback_data="cb_metadata")
+    wm_btn = InlineKeyboardButton(f"💧 Wᴀᴛᴇʀᴍᴀʀᴋ: {wm_status}", callback_data=f"file_wm_settings:{file_msg_id}" if file_msg_id else "cb_watermark")
     if is_prem:
-        meta_btn = InlineKeyboardButton(f"🏷️ Mᴇᴛᴀᴅᴀᴛᴀ: {meta_status}", callback_data="cb_metadata")
-        wm_btn = InlineKeyboardButton(f"💧 Wᴀᴛᴇʀᴍᴀʀᴋ: {wm_status}", callback_data=f"file_wm_settings:{file_msg_id}" if file_msg_id else "cb_watermark")
         batch_btn = InlineKeyboardButton("📦 Bᴀᴛᴄʜ Mᴏᴅᴇ", callback_data="cb_batch_info")
         stream_btn = InlineKeyboardButton("🔇 Sᴛʀᴇᴀᴍ Sᴛʀɪᴘᴘᴇʀ", callback_data="cb_stream_info")
         remux_btn = InlineKeyboardButton("🔀 Fᴀꜱᴛ Rᴇᴍᴜxᴇʀ", callback_data="cb_remux_info")
         extract_btn = InlineKeyboardButton("🗜️ Aʀᴄʜɪᴠᴇ Exᴛʀᴀᴄᴛ", callback_data="cb_extract_info")
     else:
-        meta_btn = InlineKeyboardButton("🏷️ Mᴇᴛᴀᴅᴀᴛᴀ [💎 Prem]", callback_data="cb_prem_locked_meta")
-        wm_btn = InlineKeyboardButton("💧 Wᴀᴛᴇʀᴍᴀʀᴋ [💎 Prem]", callback_data=f"file_wm_settings:{file_msg_id}" if file_msg_id else "cb_watermark")
         batch_btn = InlineKeyboardButton("📦 Bᴀᴛᴄʜ [💎 Prem]", callback_data="cb_prem_locked_batch")
         stream_btn = InlineKeyboardButton("🔇 Sᴛʀᴇᴀᴍꜱ [💎 Prem]", callback_data="cb_prem_locked_streams")
         remux_btn = InlineKeyboardButton("🔀 Rᴇᴍᴜx [💎 Prem]", callback_data="cb_prem_locked_remux")
@@ -230,41 +243,22 @@ async def open_settings_cb(client, query: CallbackQuery):
 # ==================== METADATA SUBMENU ====================
 
 async def build_metadata_view(user_id: int):
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-
-    if not is_prem:
-        text = (
-            "<b>◈ NᴇX Mᴇᴛᴀᴅᴀᴛᴀ [💎 Pʀᴇᴍɪᴜᴍ]</b>\n"
-            "\n"
-            "⚠️ <b>Custom Metadata Injection is an exclusive Premium Feature!</b>\n\n"
-            "Inject your custom branding into title, author, and audio/video/sub streams losslessly.\n\n"
-            "🚀 Upgrade to <b>Premium</b> to unlock Metadata Injection, Watermarks, and 4GB Transfers!"
-        )
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("💎 Uᴘɢʀᴀᴅᴇ ᴛᴏ Pʀᴇᴍɪᴜᴍ", callback_data="open_plans")],
-            [InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data="open_settings"),
-             InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")]
-        ])
-        return text, markup
-
     meta_bool = await db.get_metadata_bool(user_id)
     meta_code = await db.get_metadata_code(user_id)
-    status_str = "ENABLED 🟢" if meta_bool else "DISABLED 🔴"
+    status_str = "✅ Eɴᴀʙʟᴇᴅ" if meta_bool else "❌ Dɪꜱᴀʙʟᴇᴅ"
 
     text = (
-        "<b>◈ NᴇX Mᴇᴛᴀᴅᴀᴛᴀ Eɴɢɪɴᴇ 🏷️</b>\n"
-        "\n"
-        f"▸ <b>Cᴜʀʀᴇɴᴛ Sᴛᴀᴛᴜꜱ :</b> <b>{status_str}</b>\n"
+        "<b>◈ NᴇX Mᴇᴛᴀᴅᴀᴛᴀ Eɴɢɪɴᴇ 🏷️</b>\n\n"
+        f"▸ <b>Sᴛᴀᴛᴜꜱ :</b> <b>{status_str}</b>\n"
         f"▸ <b>Mᴇᴛᴀᴅᴀᴛᴀ Tᴀɢ :</b> <code>{meta_code}</code>\n\n"
         "<b>Iɴꜱᴛʀᴜᴄᴛɪᴏɴꜱ :</b>\n"
-        "• To change tag: <code>/set_metadata Encoded By @Nex_bots</code>\n"
-        "• Losslessly injects into title, author, and audio/video/sub streams.\n\n"
-        "⚡ @Nex_bots | 💬 Sᴜᴘᴘᴏʀᴛ: @NexCRSupportbot"
+        "• <b>Uꜱᴇ <code>/set_metadata Your Tag</code> ᴛᴏ ꜱᴇᴛ Tɪᴛʟᴇ, Aᴜᴛʜᴏʀ &amp; Sᴛʀᴇᴀᴍ Tᴀɢꜱ.</b>\n"
+        "• <b>Lᴏꜱꜱʟᴇꜱꜱʟʏ ɪɴᴊᴇᴄᴛꜱ ɪɴᴛᴏ Tɪᴛʟᴇ, Aᴜᴛʜᴏʀ, Vɪᴅᴇᴏ, Aᴜᴅɪᴏ &amp; Sᴜʙᴛɪᴛʟᴇ ᴛʀᴀᴄᴋꜱ.</b>\n\n"
+        "<b>⚡ @Nex_bots</b>"
     )
 
     markup = InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"Tᴏɢɢʟᴇ: {'Dɪꜱᴀʙʟᴇ ❌' if meta_bool else 'Eɴᴀʙʟᴇ ✅'}", callback_data="set_toggle_meta")],
+        [InlineKeyboardButton(f"🏷️ Mᴇᴛᴀᴅᴀᴛᴀ: {'✅ Eɴᴀʙʟᴇᴅ' if meta_bool else '❌ Dɪꜱᴀʙʟᴇᴅ'}", callback_data="set_toggle_meta")],
         [InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data="open_settings"),
          InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")]
     ])
@@ -292,90 +286,53 @@ async def set_toggle_meta_cb(client, query: CallbackQuery):
 # ==================== VIDEO WATERMARK SUBMENU ====================
 
 async def build_watermark_view(user_id: int, file_msg_id: int = None):
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    
-    if not is_prem:
-        text = (
-            "<b>◈ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ [💎 Pʀᴇᴍɪᴜᴍ]</b>\n"
-            "\n"
-            "⚠️ <b>Video Watermark is an exclusive Premium Feature!</b>\n\n"
-            "Burn your channel tag or custom watermark text/logo directly into video frames with ultrafast FFmpeg encoding.\n\n"
-            "🚀 Upgrade to <b>Premium</b> to unlock Watermarks, 4GB Transfers, and Unlimited Renaming!"
-        )
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("💎 Uᴘɢʀᴀᴅᴇ ᴛᴏ Pʀᴇᴍɪᴜᴍ", callback_data="open_plans")],
-            [InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Fɪʟᴇ" if file_msg_id else "⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{file_msg_id}" if file_msg_id else "open_settings"),
-             InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")]
-        ])
-        return text, markup
-
     wm = await db.get_watermark(user_id)
-    status_str = "ENABLED 🟢" if wm["enabled"] else "DISABLED 🔴"
+    status_str = "✅ Eɴᴀʙʟᴇᴅ" if wm["enabled"] else "❌ Dɪꜱᴀʙʟᴇᴅ"
     wm_type = wm.get("type", "image")
-    type_display = "🖼️ PNG Logo" if wm_type == "image" else "🔤 Burned-in Text"
-    
-    if wm_type == "text":
-        content_str = wm.get("text") or "KNR MOVIEES"
-        size_display = "Auto-Scaled (4% video height)"
-    else:
-        content_str = "Logo Configured ✅" if wm.get("image_id") else "No Logo (tap Set Logo)"
-        size_display = "Auto-Scaled (11% video width)"
+    type_display = "🖼️ PNG Lᴏɢᴏ" if wm_type == "image" else "🔤 Bᴜʀɴᴇᴅ-ɪɴ Tᴇxᴛ"
 
-    opacity_pct = int(float(wm.get("opacity", 0.78)) * 100)
+    if wm_type == "text":
+        content_str = wm.get("text") or "@Nex_bots"
+    else:
+        content_str = "Lᴏɢᴏ Sᴇᴛ ✅" if wm.get("image_id") else "Nᴏ Lᴏɢᴏ (ᴛᴀᴘ Sᴇᴛ PNG Lᴏɢᴏ)"
+
+    op = float(wm.get("opacity", 0.78) or 0.78)
+    opacity_pct = int(round(op * 100))
     pos = wm.get("position", "top_left")
-    op = float(wm.get("opacity", 0.78))
-    wm_interval = int(wm.get("interval", 600))
-    wm_clip_dur = int(wm.get("clip_duration", 10))
-    int_min = wm_interval // 60
+    sz_raw = int(wm.get("size", 28) or 28)
+    size_label = "Small" if sz_raw <= 20 or (100 <= sz_raw <= 140) else ("Large" if (35 <= sz_raw < 100) or sz_raw >= 220 else "Medium")
 
     pos_display_map = {
-        "top_left": "Top-Left (Default)",
-        "top_right": "Top-Right",
-        "bottom_left": "Bottom-Left",
-        "bottom_right": "Bottom-Right",
-        "center": "Center"
+        "top_left": "↖️ Tᴏᴘ-Lᴇꜰᴛ",
+        "top_right": "↗️ Tᴏᴘ-Rɪɢʜᴛ",
+        "bottom_left": "↙️ Bᴏᴛ-Lᴇꜰᴛ",
+        "bottom_right": "↘️ Bᴏᴛ-Rɪɢʜᴛ",
+        "center": "🎯 Cᴇɴᴛᴇʀ"
     }
     pos_display = pos_display_map.get(pos, pos)
 
     text = (
-        "<b>◈ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ Sᴇᴛᴛɪɴɢꜱ 💧</b>\n"
-        "\n"
+        "<b>◈ Vɪᴅᴇᴏ Wᴀᴛᴇʀᴍᴀʀᴋ Sᴇᴛᴛɪɴɢꜱ 💧</b>\n\n"
         f"▸ <b>Sᴛᴀᴛᴜꜱ :</b> <b>{status_str}</b>\n"
         f"▸ <b>Mᴏᴅᴇ :</b> <b>{type_display}</b>\n"
         f"▸ <b>Cᴏɴᴛᴇɴᴛ :</b> <code>{content_str}</code>\n"
         f"▸ <b>Pᴏꜱɪᴛɪᴏɴ :</b> <code>{pos_display}</code>\n"
-        f"▸ <b>Sɪᴢᴇ :</b> <code>{size_display}</code> | <b>Oᴘᴀᴄɪᴛʏ :</b> <code>{opacity_pct}%</code>\n"
-        f"▸ <b>Sᴍᴀʀᴛ Iɴᴛᴇʀᴠᴀʟ :</b> <code>Every {int_min}m ({wm_interval}s)</code> | <b>Cʟɪᴘ :</b> <code>{wm_clip_dur}s</code>\n\n"
-        "<b>Iɴꜱᴛʀᴜᴄᴛɪᴏɴꜱ :</b>\n"
-        "• <b>⚡ Sᴍᴀʀᴛ Iɴᴛᴇʀᴠᴀʟ :</b> Burns watermark every 10m for 10s while stream-copying rest (2-3 min speed)!\n"
-        "• <b>🖼️ PNG Lᴏɢᴏ :</b> Tap <b>Set Logo</b> or reply to PNG/Photo with <code>/set_wm_logo</code>\n"
-        "• <b>🔤 Tᴇxᴛ :</b> Tap <b>Edit Text</b> (Default: <code>KNR MOVIEES</code>) or <code>/set_watermark Text</code>\n"
-        "• <b>🔄 Rᴇꜱᴇᴛ :</b> Tap <b>Reset</b> or <code>/del_watermark</code>\n\n"
-        "<i>💡 NVIDIA NVENC GPU hardware acceleration is auto-detected with fast CPU fallback!</i>\n\n"
-        "⚡ @Nex_bots | 💬 Sᴜᴘᴘᴏʀᴛ: @NexCRSupportbot"
+        f"▸ <b>Sɪᴢᴇ :</b> <code>{size_label}</code> | <b>Oᴘᴀᴄɪᴛʏ :</b> <code>{opacity_pct}%</code>\n\n"
+        "<b>⚡ @Nex_bots</b>"
     )
 
     markup_buttons = [
         [
-            InlineKeyboardButton(f"Sᴛᴀᴛᴜꜱ: {'Dɪꜱᴀʙʟᴇ ❌' if wm['enabled'] else 'Eɴᴀʙʟᴇ ✅'}", callback_data="cb_wm_toggle")
+            InlineKeyboardButton(f"💧 Wᴀᴛᴇʀᴍᴀʀᴋ: {'✅ Eɴᴀʙʟᴇᴅ' if wm['enabled'] else '❌ Dɪꜱᴀʙʟᴇᴅ'}", callback_data="cb_wm_toggle")
         ],
         [
-            InlineKeyboardButton(f"{'🔘 ' if wm_type == 'image' else ''}🖼️ PNG Logo", callback_data="cb_wm_mode_image"),
-            InlineKeyboardButton(f"{'🔘 ' if wm_type == 'text' else ''}🔤 Burned-in Text", callback_data="cb_wm_mode_text")
-        ]
-    ]
-
-    if wm_type == "image":
-        markup_buttons.append([
-            InlineKeyboardButton("🖼️ Sᴇᴛ / Cʜᴀɴɢᴇ PNG Lᴏɢᴏ", callback_data="cb_wm_set_logo")
-        ])
-    else:
-        markup_buttons.append([
-            InlineKeyboardButton("🔤 Eᴅɪᴛ Wᴀᴛᴇʀᴍᴀʀᴋ Tᴇxᴛ", callback_data="cb_wm_set_text")
-        ])
-
-    markup_buttons.extend([
+            InlineKeyboardButton(f"{'✅ ' if wm_type == 'image' else ''}🖼️ PNG Lᴏɢᴏ", callback_data="cb_wm_mode_image"),
+            InlineKeyboardButton(f"{'✅ ' if wm_type == 'text' else ''}🔤 Bᴜʀɴᴇᴅ-ɪɴ Tᴇxᴛ", callback_data="cb_wm_mode_text")
+        ],
+        [
+            InlineKeyboardButton("🖼️ Uᴘʟᴏᴀᴅ PNG Lᴏɢᴏ", callback_data="cb_wm_set_logo"),
+            InlineKeyboardButton("🔤 Eᴅɪᴛ Wᴍ Tᴇxᴛ", callback_data="cb_wm_set_text")
+        ],
         [
             InlineKeyboardButton(f"{'🔘 ' if pos == 'top_left' else ''}↖️ Tᴏᴘ-Lᴇꜰᴛ", callback_data="cb_wm_pos_top_left"),
             InlineKeyboardButton(f"{'🔘 ' if pos == 'top_right' else ''}↗️ Tᴏᴘ-Rɪɢʜᴛ", callback_data="cb_wm_pos_top_right")
@@ -385,30 +342,31 @@ async def build_watermark_view(user_id: int, file_msg_id: int = None):
             InlineKeyboardButton(f"{'🔘 ' if pos == 'bottom_right' else ''}↘️ Bᴏᴛ-Rɪɢʜᴛ", callback_data="cb_wm_pos_bottom_right")
         ],
         [
-            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.50) < 0.03 else ''}💧 50%", callback_data="cb_wm_op_50"),
-            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.78) < 0.03 else ''}💧 78% (OTT)", callback_data="cb_wm_op_78"),
-            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.85) < 0.03 else ''}💧 85%", callback_data="cb_wm_op_85"),
-            InlineKeyboardButton(f"{'🔘 ' if abs(op - 1.00) < 0.03 else ''}💧 100%", callback_data="cb_wm_op_100")
+            InlineKeyboardButton(f"{'🔘 ' if pos == 'center' else ''}🎯 Cᴇɴᴛᴇʀ", callback_data="cb_wm_pos_center")
         ],
         [
-            InlineKeyboardButton(f"{'🔘 ' if wm_interval == 300 else ''}⏱️ 5m", callback_data="cb_wm_int_300"),
-            InlineKeyboardButton(f"{'🔘 ' if wm_interval == 600 else ''}⏱️ 10m (Def)", callback_data="cb_wm_int_600"),
-            InlineKeyboardButton(f"{'🔘 ' if wm_interval == 900 else ''}⏱️ 15m", callback_data="cb_wm_int_900"),
-            InlineKeyboardButton(f"{'🔘 ' if wm_interval == 1200 else ''}⏱️ 20m", callback_data="cb_wm_int_1200")
+            InlineKeyboardButton(f"{'🔘 ' if size_label == 'Small' else ''}📏 Sᴍᴀʟʟ", callback_data="cb_wm_size_small"),
+            InlineKeyboardButton(f"{'🔘 ' if size_label == 'Medium' else ''}📏 Mᴇᴅɪᴜᴍ", callback_data="cb_wm_size_med"),
+            InlineKeyboardButton(f"{'🔘 ' if size_label == 'Large' else ''}📏 Lᴀʀɢᴇ", callback_data="cb_wm_size_large")
         ],
         [
-            InlineKeyboardButton(f"{'🔘 ' if wm_clip_dur == 5 else ''}⏳ 5s Bug", callback_data="cb_wm_dur_5"),
-            InlineKeyboardButton(f"{'🔘 ' if wm_clip_dur == 10 else ''}⏳ 10s Bug (Def)", callback_data="cb_wm_dur_10"),
-            InlineKeyboardButton(f"{'🔘 ' if wm_clip_dur == 15 else ''}⏳ 15s Bug", callback_data="cb_wm_dur_15")
+            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.20) < 0.04 else ''}20%", callback_data="cb_wm_op_20"),
+            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.35) < 0.04 else ''}35%", callback_data="cb_wm_op_35"),
+            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.50) < 0.04 else ''}50%", callback_data="cb_wm_op_50")
         ],
         [
-            InlineKeyboardButton("🔄 Rᴇꜱᴇᴛ ᴛᴏ Dᴇꜰᴀᴜʟᴛ", callback_data="cb_wm_reset"),
-            InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Fɪʟᴇ" if file_msg_id else "⬅️ Bᴀᴄᴋ ᴛᴏ Sᴇᴛᴛɪɴɢꜱ", callback_data=f"back_to_file:{file_msg_id}" if file_msg_id else "open_settings")
+            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.65) < 0.04 else ''}65%", callback_data="cb_wm_op_65"),
+            InlineKeyboardButton(f"{'🔘 ' if abs(op - 0.80) < 0.04 else ''}80%", callback_data="cb_wm_op_80"),
+            InlineKeyboardButton(f"{'🔘 ' if abs(op - 1.00) < 0.04 else ''}100%", callback_data="cb_wm_op_100")
+        ],
+        [
+            InlineKeyboardButton("🔄 Rᴇꜱᴇᴛ", callback_data="cb_wm_reset"),
+            InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{file_msg_id}" if file_msg_id else "open_settings")
         ],
         [
             InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close")
         ]
-    ])
+    ]
 
     return text, InlineKeyboardMarkup(markup_buttons)
 
@@ -422,13 +380,6 @@ async def watermark_cmd(client, message):
 @Client.on_message(filters.private & filters.command("set_watermark"))
 async def set_watermark_cmd(client, message):
     user_id = message.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    if not is_prem:
-        return await message.reply_text(
-            "⚠️ <b>Video Watermark is a Premium-Only Feature!</b>\n\nUpgrade via <code>/plan</code> to unlock.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💎 View Plans", callback_data="open_plans")]])
-        )
     if len(message.command) == 1:
         return await message.reply_text("⚠️ <b>Usage:</b> <code>/set_watermark @YourChannel</code>")
     text = message.text.split(" ", 1)[1].strip()
@@ -441,13 +392,6 @@ async def set_watermark_cmd(client, message):
 @Client.on_message(filters.private & filters.command("set_wm_logo"))
 async def set_wm_logo_cmd(client, message):
     user_id = message.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    if not is_prem:
-        return await message.reply_text(
-            "⚠️ <b>Video Watermark is a Premium-Only Feature!</b>\n\nUpgrade via <code>/plan</code> to unlock.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💎 View Plans", callback_data="open_plans")]])
-        )
 
     target = message.reply_to_message or message
     photo = target.photo or (target.document if target.document and target.document.mime_type and target.document.mime_type.startswith("image/") else None)
@@ -481,10 +425,6 @@ async def del_watermark_cmd(client, message):
 @Client.on_callback_query(filters.regex(r"^(?:file_wm_settings(?::(\d+))?|cb_watermark|watermark_action(?:_(\d+))?|(?:cb_)?(?:watermark|wm))$"))
 async def cb_watermark_menu(client, query: CallbackQuery):
     user_id = query.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    if not is_prem:
-        return await query.answer("💎 Video Watermark is a Premium Feature!\n\nUpgrade via /plan to unlock.", show_alert=True)
     from plugins.file_rename import USER_FILE_CONTEXT
     m1 = query.matches[0].group(1) if query.matches and query.matches[0].groups() else None
     m2 = query.matches[0].group(2) if query.matches and len(query.matches[0].groups()) > 1 else None
@@ -532,10 +472,6 @@ async def cb_wm_type_toggle(client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^(?:cb_)?wm_set_text$"))
 async def cb_wm_set_text(client, query: CallbackQuery):
     user_id = query.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    if not is_prem:
-        return await query.answer("💎 Video Watermark is a Premium-Only Feature!", show_alert=True)
     USER_STATE[user_id] = "waiting_wm_text"
     cancel_markup = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_user_input")]])
     await query.message.reply_text(
@@ -549,10 +485,6 @@ async def cb_wm_set_text(client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^(?:cb_)?wm_set_logo$"))
 async def cb_wm_set_logo(client, query: CallbackQuery):
     user_id = query.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    if not is_prem:
-        return await query.answer("💎 Video Watermark is a Premium-Only Feature!", show_alert=True)
     USER_STATE[user_id] = "waiting_wm_logo"
     cancel_markup = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_user_input")]])
     await query.message.reply_text(
@@ -595,7 +527,7 @@ async def cb_wm_size(client, query: CallbackQuery):
     await query.answer(f"Size set to {size}px! 🔤")
 
 
-@Client.on_callback_query(filters.regex(r"^(?:cb_)?wm_op_(50|75|78|85|100)$"))
+@Client.on_callback_query(filters.regex(r"^(?:cb_)?wm_op_(20|35|50|65|75|78|80|85|100)$"))
 async def cb_wm_op(client, query: CallbackQuery):
     val = int(query.matches[0].group(1))
     op = val / 100.0
@@ -638,6 +570,18 @@ async def cb_wm_duration(client, query: CallbackQuery):
     text, markup = await build_watermark_view(query.from_user.id, file_msg_id=file_msg_id)
     await edit_message_content(query.message, text, reply_markup=markup)
     await query.answer(f"Watermark clip appearance set to {val}s! ⏳")
+
+
+@Client.on_callback_query(filters.regex(r"^cb_toggle_thumb$"))
+async def cb_toggle_thumb_handler(client, query: CallbackQuery):
+    user_id = query.from_user.id
+    cur = await db.get_thumb_enabled(user_id)
+    await db.set_thumb_enabled(user_id, not cur)
+    from plugins.file_rename import USER_FILE_CONTEXT
+    file_msg_id = USER_FILE_CONTEXT.get(user_id, {}).get("file_msg_id")
+    text, markup = await build_settings_panel(user_id, file_msg_id=file_msg_id)
+    await edit_message_content(query.message, text, reply_markup=markup)
+    await query.answer(f"Custom Thumbnail {'DISABLED ❌' if cur else 'ENABLED ✅'}")
 
 
 @Client.on_callback_query(filters.regex(r"^(?:cb_)?wm_(?:reset|clear)$"))

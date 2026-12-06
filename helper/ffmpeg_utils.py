@@ -257,30 +257,26 @@ async def apply_video_watermark(
     op = max(0.1, min(1.0, float(opacity if opacity is not None else 0.78)))
     is_img = bool(wm_type == "image" and image_path and os.path.exists(image_path) and os.path.getsize(image_path) > 0)
 
+    s_val = str(size or "medium").lower().strip()
+    if s_val in ("small",) or (s_val.isdigit() and int(s_val) <= 20) or (s_val.isdigit() and 100 <= int(s_val) <= 140):
+        img_ratio, txt_ratio = 0.08, "h*0.03"
+    elif s_val in ("large",) or (s_val.isdigit() and int(s_val) >= 35 and int(s_val) < 100) or (s_val.isdigit() and int(s_val) >= 220):
+        img_ratio, txt_ratio = 0.17, "h*0.06"
+    else:
+        img_ratio, txt_ratio = 0.12, "h*0.045"
+    wm_width = max(16, (int(vid_w * img_ratio) // 2) * 2)
+
     wm_ready_path = None
     if is_img:
-        wm_ready_path = os.path.join(os.path.dirname(output_path), f"wm_ready_{int(time.time() * 1000)}.png")
-        try:
-            with Image.open(image_path) as img:
-                img = img.convert("RGBA")
-                orig_w, orig_h = img.size
-                target_w = max(16, int(vid_w * 0.11))
-                scale = target_w / float(orig_w) if orig_w > 0 else 1.0
-                target_h = max(16, int(round(orig_h * scale)))
-                resized = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                r, g, b, a = resized.split()
-                a = a.point(lambda p: int(p * op))
-                resized.putalpha(a)
-                resized.save(wm_ready_path, "PNG")
-        except Exception as err:
-            logger.error(f"Pillow watermark pre-scaling error: {err}")
-            wm_ready_path = image_path
-
+        filter_complex = (
+            f"[1:v]scale={wm_width}:-1,format=rgba,colorchannelmixer=aa={op:.2f}[wm];"
+            f"[0:v][wm]overlay={coords_img}:eof_action=repeat,format=yuv420p[vout]"
+        )
         filter_args = [
             "-i", input_path,
-            "-i", wm_ready_path,
-            "-filter_complex", f"[0:v][1:v]overlay={coords_img}:shortest=1:format=auto[outv]",
-            "-map", "[outv]",
+            "-i", image_path,
+            "-filter_complex", filter_complex,
+            "-map", "[vout]",
             "-map", "0:a:0?",
             "-map", "0:s?"
         ]
@@ -303,7 +299,7 @@ async def apply_video_watermark(
 
         vf_filter = (
             f"drawtext={font_clause}text='{safe_text}':fontcolor={font_color}@{op:.2f}:"
-            f"fontsize=h*0.04:shadowcolor=black@0.6:shadowx=2:shadowy=2:{coords_txt}"
+            f"fontsize={txt_ratio}:shadowcolor=black@0.6:shadowx=2:shadowy=2:{coords_txt}"
         )
         filter_args = [
             "-i", input_path,
@@ -324,6 +320,7 @@ async def apply_video_watermark(
                 "-preset", "p1",
                 "-rc", "vbr",
                 "-cq", "24",
+                "-pix_fmt", "yuv420p",
                 *smart_audio_args,
                 "-c:s", "copy",
                 "-movflags", "+faststart"
@@ -331,15 +328,14 @@ async def apply_video_watermark(
         else:
             return [
                 "-c:v", "libx264",
-                "-preset", "ultrafast",
-                "-crf", "26",
-                "-tune", "fastdecode",
-                "-x264-params", "no-mbtree=1:rc-lookahead=0:aq-mode=0",
+                "-preset", "veryfast",
+                "-crf", "23",
+                "-pix_fmt", "yuv420p",
                 *smart_audio_args,
                 "-c:s", "copy",
                 "-threads", "0",
                 "-movflags", "+faststart"
-            ], "⚡ CPU Ultrafast"
+            ], "⚡ CPU Veryfast"
 
     # Auto-detect host NVENC; fallback to CPU if not supported or on failure
     gpu_available = await check_nvenc_support()
@@ -1237,25 +1233,27 @@ async def apply_clip_watermark(
     position: str = "top_left",
     opacity: float = 0.78,
     color: str = "white",
+    size: int = 28,
+    audio_idx: int = 0,
 ) -> Tuple[bool, str]:
     """
     Freeze-Free Single-Pass Clip Watermark:
     Extracts and re-encodes the entire selected clip in a single continuous pass
-    with CFR, yuv420p, and AAC audio — zero splicing or concatenation.
+    with eof_action=repeat, yuv420p, libx264 veryfast, and smart AAC audio.
     """
     details = await get_video_stream_details(input_path)
     src_fps = details.get("r_frame_rate") or "24/1"
-    vid_w = details.get("width") or 1280
+    vid_w = int(details.get("width") or 1280)
 
     norm_pos = str(position).lower().strip() if position else "top_left"
     pos_coords_img = {
-        "top_left": "x=W*0.03:y=H*0.04",
-        "top_right": "x=W-w-W*0.03:y=H*0.04",
-        "center": "x=(W-w)/2:y=(H-h)/2",
-        "bottom_left": "x=W*0.03:y=H-h-H*0.04",
-        "bottom_right": "x=W-w-W*0.03:y=H-h-H*0.04",
+        "top_left": "W*0.03:H*0.04",
+        "top_right": "W-w-W*0.03:H*0.04",
+        "center": "(W-w)/2:(H-h)/2",
+        "bottom_left": "W*0.03:H-h-H*0.04",
+        "bottom_right": "W-w-W*0.03:H-h-H*0.04",
     }
-    coords_img = pos_coords_img.get(norm_pos, "x=W*0.03:y=H*0.04")
+    coords_img = pos_coords_img.get(norm_pos, "W*0.03:H*0.04")
 
     pos_coords_text = {
         "top_left": "x=w*0.03:y=h*0.04",
@@ -1268,40 +1266,35 @@ async def apply_clip_watermark(
     op = max(0.1, min(1.0, float(opacity if opacity is not None else 0.78)))
     is_img = bool(wm_type == "image" and image_path and os.path.exists(image_path) and os.path.getsize(image_path) > 0)
 
-    smart_audio_args, has_audio, _ = await get_smart_audio_args(input_path, 0)
-    audio_map = ["-map", "0:a:0?"] if has_audio else []
+    s_val = str(size or "medium").lower().strip()
+    if s_val in ("small",) or (s_val.isdigit() and int(s_val) <= 20) or (s_val.isdigit() and 100 <= int(s_val) <= 140):
+        img_ratio, txt_ratio = 0.08, "h*0.03"
+    elif s_val in ("large",) or (s_val.isdigit() and int(s_val) >= 35 and int(s_val) < 100) or (s_val.isdigit() and int(s_val) >= 220):
+        img_ratio, txt_ratio = 0.17, "h*0.06"
+    else:
+        img_ratio, txt_ratio = 0.12, "h*0.045"
+    wm_width = max(16, (int(vid_w * img_ratio) // 2) * 2)
 
-    wm_ready_path = None
+    smart_audio_args, has_audio, _ = await get_smart_audio_args(input_path, audio_idx)
+    audio_map = ["-map", f"0:a:{int(audio_idx)}?"] if has_audio else []
+
     try:
         if is_img:
-            wm_ready_path = os.path.join(os.path.dirname(output_path), f"clip_wm_{int(time.time()*1000)}.png")
-            try:
-                with Image.open(image_path) as img:
-                    img = img.convert("RGBA")
-                    orig_w, orig_h = img.size
-                    target_w = max(16, int(vid_w * 0.11))
-                    scale = target_w / float(orig_w) if orig_w > 0 else 1.0
-                    target_h = max(16, int(round(orig_h * scale)))
-                    resized = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                    r, g, b, a = resized.split()
-                    a = a.point(lambda p: int(p * op))
-                    resized.putalpha(a)
-                    resized.save(wm_ready_path, "PNG")
-            except Exception as err:
-                logger.error(f"Clip WM logo pre-scale error: {err}")
-                wm_ready_path = image_path
-
+            filter_complex = (
+                f"[1:v]scale={wm_width}:-1,format=rgba,colorchannelmixer=aa={op:.2f}[wm];"
+                f"[0:v][wm]overlay={coords_img}:eof_action=repeat,format=yuv420p[vout]"
+            )
             cmd = [
                 "ffmpeg", "-y",
                 "-ss", f"{float(start_sec):.3f}",
                 "-t", f"{float(dur_sec):.3f}",
                 "-i", input_path,
-                "-i", wm_ready_path,
-                "-filter_complex", f"[0:v][1:v]overlay={coords_img}:shortest=1:format=auto[outv]",
-                "-map", "[outv]",
+                "-i", image_path,
+                "-filter_complex", filter_complex,
+                "-map", "[vout]",
                 *audio_map,
                 "-c:v", "libx264",
-                "-preset", "ultrafast",
+                "-preset", "veryfast",
                 "-crf", "23",
                 "-pix_fmt", "yuv420p",
                 "-r", str(src_fps),
@@ -1328,7 +1321,7 @@ async def apply_clip_watermark(
             font_color = str(color).lower() if str(color).lower() in ("white", "yellow", "cyan", "red", "green") else "white"
             vf_filter = (
                 f"drawtext={font_clause}text='{safe_text}':fontcolor={font_color}@{op:.2f}:"
-                f"fontsize=h*0.04:shadowcolor=black@0.6:shadowx=2:shadowy=2:{coords_txt}"
+                f"fontsize={txt_ratio}:shadowcolor=black@0.6:shadowx=2:shadowy=2:{coords_txt}"
             )
             cmd = [
                 "ffmpeg", "-y",
@@ -1339,7 +1332,7 @@ async def apply_clip_watermark(
                 "-map", "0:v:0",
                 *audio_map,
                 "-c:v", "libx264",
-                "-preset", "ultrafast",
+                "-preset", "veryfast",
                 "-crf", "23",
                 "-pix_fmt", "yuv420p",
                 "-r", str(src_fps),
@@ -1364,12 +1357,6 @@ async def apply_clip_watermark(
     except Exception as e:
         traceback.print_exc()
         return False, str(e)
-    finally:
-        if wm_ready_path and os.path.exists(wm_ready_path) and wm_ready_path != image_path:
-            try:
-                os.remove(wm_ready_path)
-            except Exception:
-                pass
 
 
 async def generate_sample_range(
