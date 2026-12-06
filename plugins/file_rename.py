@@ -2754,15 +2754,16 @@ async def execute_rename_pipeline(
             except Exception:
                 pass
 
-            # 8.1 Spawn 15-Minute Copyright Auto-Delete Task (User Private Chat Only)
+            # 8.1 Send Separate Notice & Spawn Auto-Delete Task (User Private Chat Only)
             if user_sent_msgs:
-                async def _auto_delete_copyright_media(c_id, msg_ids):
-                    await asyncio.sleep(900)  # 15 minutes = 900 seconds
-                    try:
-                        await client.delete_messages(chat_id=c_id, message_ids=msg_ids)
-                    except Exception:
-                        pass
-                asyncio.create_task(_auto_delete_copyright_media(user_id, user_sent_msgs))
+                from helper.utils import send_notice_and_schedule_delete
+                await send_notice_and_schedule_delete(
+                    client,
+                    user_id,
+                    user_sent_msgs,
+                    include_audio_note=bool(wm_enabled),
+                    was_transcoded=False,
+                )
 
     except Exception as e:
         err_trace = traceback.format_exc()

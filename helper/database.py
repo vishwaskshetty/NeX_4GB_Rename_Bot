@@ -1543,6 +1543,7 @@ class Database:
             "stars_donations_enabled": bool(cfg.get("stars_donations_enabled", True)),
             "show_start_ratings": bool(cfg.get("show_start_ratings", True)),
             "feedback_enabled": bool(cfg.get("feedback_enabled", True)),
+            "auto_delete_enabled": bool(cfg.get("auto_delete_enabled", True)),
             "upi_qr_file_id": cfg.get("upi_qr_file_id", None),
             "auto_sample_enabled": bool(cfg.get("auto_sample_enabled", True)),
             "auto_screenshot_enabled": bool(cfg.get("auto_screenshot_enabled", True)),

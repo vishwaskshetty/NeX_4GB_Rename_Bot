@@ -24,6 +24,7 @@ from helper.utils import (
     edit_message_content,
     progress_for_pyrogram,
     safe_reply_params,
+    send_notice_and_schedule_delete,
 )
 from helper.fast_transfer import fast_download, _cleanup_memory
 from helper.ffmpeg_utils import (
@@ -607,6 +608,7 @@ async def pub_extract_run_cb(client: Client, query: CallbackQuery):
 
         await edit_message_content(ms, f"<b>⚡ ᴇxᴛʀᴀᴄᴛɪɴɢ {len(targets)} ᴛʀᴀᴄᴋ(s)...</b>")
         sent_cnt = 0
+        sent_docs = []
         for t in targets:
             if kind == "a":
                 idx = t["a_idx"]
@@ -623,7 +625,9 @@ async def pub_extract_run_cb(client: Client, query: CallbackQuery):
                 cap = f"💬 <b>Subtitle Track #{idx+1}</b> [{t['lang']}] {c_low.upper()}\n⚡ @Nex_bots"
 
             if ok and os.path.exists(out_p):
-                await client.send_document(chat_id=user_id, document=out_p, caption=cap)
+                doc_msg = await client.send_document(chat_id=user_id, document=out_p, caption=cap)
+                if doc_msg:
+                    sent_docs.append(doc_msg)
                 sent_cnt += 1
 
         if sent_cnt > 0:
@@ -632,6 +636,7 @@ async def pub_extract_run_cb(client: Client, query: CallbackQuery):
                 f"✅ <b>ᴇxᴛʀᴀᴄᴛᴇᴅ {sent_cnt} ᴛʀᴀᴄᴋ(s) sᴜᴄᴄᴇssꜰᴜʟʟʏ!</b>",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Fɪʟᴇ", callback_data=f"back_to_file:{f_id}")]]),
             )
+            await send_notice_and_schedule_delete(client, user_id, sent_docs, include_audio_note=False)
             await send_rating_prompt(client, user_id)
         else:
             await edit_message_content(ms, "❌ <b>Failed to extract selected track(s).</b>")
@@ -1248,20 +1253,13 @@ async def _run_sample_range_task(
 
         await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ sᴀᴍᴘʟᴇ...</b>")
         s_dur, s_w, s_h = await get_video_duration_and_dims(sample_path)
-        aac_line = "<b>🔊 Aᴜᴅɪᴏ: Cᴏɴᴠᴇʀᴛᴇᴅ ᴛᴏ Tᴇʟᴇɢʀᴀᴍ-ᴄᴏᴍᴘᴀᴛɪʙʟᴇ AAC</b>\n" if was_transcoded else ""
-        audio_note = (
-            f"{aac_line}"
-            "<b>🔊 Nᴏᴛᴇ: Iꜰ ᴛʜᴇʀᴇ ɪs ɴᴏ sᴏᴜɴᴅ ɪɴ Tᴇʟᴇɢʀᴀᴍ, ᴛʜᴇ sᴏᴜʀᴄᴇ ꜰɪʟᴇ ᴜsᴇs ᴀɴ ᴜɴsᴜᴘᴘᴏʀᴛᴇᴅ ᴀᴜᴅɪᴏ ꜰᴏʀᴍᴀᴛ (EAC3/AC3/DTS). "
-            "Pʟᴀʏ ɪᴛ ɪɴ VLC ᴏʀ MX Pʟᴀʏᴇʀ ꜰᴏʀ ꜰᴜʟʟ ᴀᴜᴅɪᴏ!</b>"
-        )
-        await client.send_video(
+        sent_sample = await client.send_video(
             chat_id=user_id,
             video=sample_path,
             caption=(
                 f"🎬 <b>Original-Quality Sample</b>\n"
                 f"⏱ <code>{format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}</code>\n"
-                f"📁 <code>{html.escape(filename)}</code>\n\n"
-                f"{audio_note}\n\n⚡ @Nex_bots"
+                f"📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots"
             ),
             duration=s_dur or int(end_sec - start_sec),
             width=s_w or 1280,
@@ -1278,6 +1276,9 @@ async def _run_sample_range_task(
             await db.increment_stat(user_id, "total_samples_generated", 1)
         except Exception:
             pass
+        await send_notice_and_schedule_delete(
+            client, user_id, [sent_sample], include_audio_note=True, was_transcoded=was_transcoded
+        )
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
@@ -1339,7 +1340,7 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
         for idx, shot in enumerate(shots):
             cap = f"📸 <b>HD Screenshots ({len(shots)} Frames)</b>\n📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots" if idx == 0 else ""
             media_group.append(InputMediaPhoto(shot, caption=cap))
-        await client.send_media_group(chat_id=user_id, media=media_group)
+        sent_album = await client.send_media_group(chat_id=user_id, media=media_group)
         try:
             await ms.delete()
         except Exception:
@@ -1348,6 +1349,7 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
             await db.increment_stat(user_id, "total_screenshots_generated", len(shots))
         except Exception:
             pass
+        await send_notice_and_schedule_delete(client, user_id, sent_album or [], include_audio_note=False)
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
@@ -1455,7 +1457,7 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
 
         await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>")
         s_dur, s_w, s_h = await get_video_duration_and_dims(out_path)
-        await client.send_video(
+        sent_wm = await client.send_video(
             chat_id=user_id,
             video=out_path,
             caption=(
@@ -1478,6 +1480,7 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
             await db.increment_stat(user_id, "total_watermarks_applied", 1)
         except Exception:
             pass
+        await send_notice_and_schedule_delete(client, user_id, [sent_wm], include_audio_note=True, was_transcoded=False)
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()

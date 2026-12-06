@@ -74,7 +74,8 @@ class Config(object):
     PRIVATE_MODE   = os.environ.get("PRIVATE_MODE", "True").lower() == "true"
     PUBLIC_BOT_URL = os.environ.get("PUBLIC_BOT_URL", "https://t.me/Nex_bots").strip() or "https://t.me/Nex_bots"
     OWNER_ONLY     = PRIVATE_MODE
-    FORCE_SUB      = os.environ.get("FORCE_SUB", "Nex_bots").strip() or "Nex_bots" 
+    FORCE_SUB      = os.environ.get("FORCE_SUB", "Nex_bots").strip() or "Nex_bots"
+    AUTO_DELETE_TIME = int(os.environ.get("AUTO_DELETE_TIME", "600") or 600)
 
     # Channels & Media (Permanently Hardcoded to -1003792044224)
     _raw_files           = os.environ.get("FILES_CHANNEL", os.environ.get("FILE_CHANNEL", "-1003792044224")).strip()

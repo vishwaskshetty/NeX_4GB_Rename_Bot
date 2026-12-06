@@ -108,11 +108,13 @@ async def build_owner_panel(client: Client):
     mode_4gb_on = bool(bot_settings.get("mode_4gb_enabled", False))
     start_ratings_on = bool(bot_settings.get("show_start_ratings", True))
     feedback_on = bool(bot_settings.get("feedback_enabled", True))
+    auto_del_on = bool(bot_settings.get("auto_delete_enabled", True))
     pub_rename_str = "ON 🟢" if pub_rename_on else "OFF 🔴"
     preview_pub_str = "ON 🟢" if preview_pub_on else "OFF 🔴"
     mode_4gb_str = "ON 🟢" if mode_4gb_on else "OFF 🔴"
     start_ratings_str = "ON 🟢" if start_ratings_on else "OFF 🔴"
     feedback_str = "ON 🟢" if feedback_on else "OFF 🔴"
+    auto_del_str = "ON 🟢" if auto_del_on else "OFF 🔴"
     
     total_users = await _safe(db.total_users_count(), default=0)
     auth_users  = await _safe(db.get_auth_users(),    default=[])
@@ -172,7 +174,10 @@ async def build_owner_panel(client: Client):
         ],
         [
             InlineKeyboardButton(f"💬 Feedback: {feedback_str}", callback_data="cb_otoggle_feedback"),
-            InlineKeyboardButton("💝 Donation Settings", callback_data="cb_owner_donation_cfg")
+            InlineKeyboardButton(f"⏳ Auto-Delete: {auto_del_str}", callback_data="cb_otoggle_auto_del")
+        ],
+        [
+            InlineKeyboardButton("💝 Donation Settings", callback_data="cb_owner_donation_cfg"),
         ],
         [
             InlineKeyboardButton("💎 Pʀɪᴄɪɴɢ Eᴅɪᴛᴏʀ", callback_data="cb_owner_pricing"),
@@ -2762,6 +2767,16 @@ async def cb_otoggle_feedback_handler(client, query: CallbackQuery):
     cur = bool(s.get("feedback_enabled", True))
     await db.update_bot_settings(feedback_enabled=not cur)
     await query.answer(f"Feedback & Ratings {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
+    text, markup = await build_owner_panel(client)
+    await edit_message_content(query.message, text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^cb_otoggle_auto_del$") & filters.user(Config.ADMIN))
+async def cb_otoggle_auto_del_handler(client, query: CallbackQuery):
+    s = await db.get_bot_settings()
+    cur = bool(s.get("auto_delete_enabled", True))
+    await db.update_bot_settings(auto_delete_enabled=not cur)
+    await query.answer(f"Auto-Delete {'DISABLED 🔴' if cur else 'ENABLED 🟢'}")
     text, markup = await build_owner_panel(client)
     await edit_message_content(query.message, text, reply_markup=markup)
 

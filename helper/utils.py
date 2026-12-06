@@ -627,4 +627,67 @@ def get_private_mode_markup() -> InlineKeyboardMarkup:
     ])
 
 
+async def _bg_auto_delete(client, chat_id: int, message_ids: list, delay_sec: int):
+    await asyncio.sleep(max(1, int(delay_sec)))
+    if not message_ids:
+        return
+    try:
+        await client.delete_messages(chat_id=chat_id, message_ids=message_ids)
+    except Exception:
+        pass
+
+
+async def send_notice_and_schedule_delete(
+    client,
+    chat_id: int,
+    sent_msgs: list,
+    include_audio_note: bool = False,
+    was_transcoded: bool = False,
+):
+    """
+    Sends a separate bold notice message (audio compatibility note and/or auto-delete warning)
+    and spawns a background asyncio task to delete both delivered file(s) and notice after AUTO_DELETE_TIME.
+    """
+    try:
+        from helper.database import db
+        bot_settings = await db.get_bot_settings() or {}
+        auto_del_on = bool(bot_settings.get("auto_delete_enabled", True))
+    except Exception:
+        auto_del_on = True
+
+    delay_sec = max(60, int(getattr(Config, "AUTO_DELETE_TIME", 600) or 600))
+    mins = max(1, round(delay_sec / 60))
+
+    parts = []
+    if include_audio_note:
+        if was_transcoded:
+            parts.append("<b>🔊 Aᴜᴅɪᴏ: Cᴏɴᴠᴇʀᴛᴇᴅ ᴛᴏ Tᴇʟᴇɢʀᴀᴍ-ᴄᴏᴍᴘᴀᴛɪʙʟᴇ AAC</b>")
+        parts.append(
+            "<b>🔊 Nᴏᴛᴇ: Iꜰ ᴛʜᴇʀᴇ ɪs ɴᴏ sᴏᴜɴᴅ ɪɴ Tᴇʟᴇɢʀᴀᴍ, ᴛʜᴇ sᴏᴜʀᴄᴇ ꜰɪʟᴇ ᴜsᴇs ᴀɴ ᴜɴsᴜᴘᴘᴏʀᴛᴇᴅ ᴀᴜᴅɪᴏ ꜰᴏʀᴍᴀᴛ (EAC3/AC3/DTS). "
+            "Pʟᴀʏ ɪᴛ ɪɴ VLC ᴏʀ MX Pʟᴀʏᴇʀ ꜰᴏʀ ꜰᴜʟʟ ᴀᴜᴅɪᴏ!</b>"
+        )
+    if auto_del_on:
+        parts.append(
+            f"<b>⏳ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ: Tʜɪs ꜰɪʟᴇ/ᴠɪᴅᴇᴏ ᴡɪʟʟ ʙᴇ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇᴅ ɪɴ {mins} ᴍɪɴᴜᴛᴇs. Pʟᴇᴀsᴇ ꜰᴏʀᴡᴀʀᴅ ᴏʀ sᴀᴠᴇ ɪᴛ ɴᴏᴡ!</b>"
+        )
+
+    msg_ids = []
+    for item in (sent_msgs or []):
+        if isinstance(item, int):
+            msg_ids.append(item)
+        elif getattr(item, "id", None):
+            msg_ids.append(item.id)
+
+    if parts:
+        try:
+            notice = await client.send_message(chat_id=chat_id, text="\n\n".join(parts))
+            if getattr(notice, "id", None):
+                msg_ids.append(notice.id)
+        except Exception:
+            pass
+
+    if auto_del_on and msg_ids:
+        asyncio.create_task(_bg_auto_delete(client, chat_id, msg_ids, delay_sec))
+
+
 
