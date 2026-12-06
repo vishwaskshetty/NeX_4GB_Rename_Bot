@@ -115,7 +115,7 @@ async def build_start_view(user_id: int, user_mention: str):
             InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
             InlineKeyboardButton("👑 Oᴡɴᴇʀ Pᴀɴᴇʟ", callback_data="owner_panel"),
         ])
-    elif pub_rename_on:
+    else:
         rows.append([
             InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
         ])
@@ -137,6 +137,10 @@ def build_start_keyboard(user_id: int) -> InlineKeyboardMarkup:
         rows.append([
             InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
             InlineKeyboardButton("👑 Oᴡɴᴇʀ Cᴏɴᴛʀᴏʟ Pᴀɴᴇʟ", callback_data="owner_panel"),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
         ])
     return InlineKeyboardMarkup(rows)
 
@@ -434,11 +438,10 @@ async def cb_handler(client, query: CallbackQuery):
         await edit_message_content(query.message, text=text, reply_markup=markup)
     elif data == "help":
         await query.answer()
-        bot_settings = await _safe(db.get_bot_settings(), default={})
-        show_set = (query.from_user.id in Config.ADMIN) or bool(bot_settings.get("public_rename_enabled", False))
-        row1 = [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate")]
-        if show_set:
-            row1.append(InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"))
+        row1 = [
+            InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate"),
+            InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
+        ]
         await edit_message_content(
             query.message,
             text=HELP_TEXT_TOOLS,
@@ -505,11 +508,10 @@ async def help_cmd(client, message):
             reply_markup=get_private_mode_markup(),
             quote=True
         )
-    bot_settings = await _safe(db.get_bot_settings(), default={})
-    show_set = (message.from_user.id in Config.ADMIN) or bool(bot_settings.get("public_rename_enabled", False))
-    row1 = [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate")]
-    if show_set:
-        row1.append(InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"))
+    row1 = [
+        InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data="cb_donate"),
+        InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢꜱ", callback_data="open_settings"),
+    ]
     await message.reply_text(
         text=HELP_TEXT_TOOLS,
         reply_markup=InlineKeyboardMarkup([

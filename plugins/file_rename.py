@@ -380,6 +380,10 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
                     InlineKeyboardButton("📊 Fɪʟᴇ Iɴꜰᴏ", callback_data=f"pub_mediainfo_{f_id}")
                 ],
                 [
+                    InlineKeyboardButton("💧 Wᴍ Sᴇᴛᴛɪɴɢs", callback_data=f"file_wm_settings:{f_id}"),
+                    InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢs", callback_data=f"file_settings:{f_id}")
+                ],
+                [
                     InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data=f"donate_from_file:{f_id}"),
                     InlineKeyboardButton("⭐ Rᴀᴛᴇ & Fᴇᴇᴅʙᴀᴄᴋ", callback_data=f"rate_open:{f_id}")
                 ],
@@ -390,7 +394,8 @@ async def build_media_info_view(client, user_id: int, file_msg=None, file_msg_id
         else:
             buttons = [
                 [
-                    InlineKeyboardButton("📊 Fɪʟᴇ Iɴꜰᴏ", callback_data=f"pub_mediainfo_{f_id}")
+                    InlineKeyboardButton("📊 Fɪʟᴇ Iɴꜰᴏ", callback_data=f"pub_mediainfo_{f_id}"),
+                    InlineKeyboardButton("⚙️ Sᴇᴛᴛɪɴɢs", callback_data=f"file_settings:{f_id}")
                 ],
                 [
                     InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ", callback_data=f"donate_from_file:{f_id}"),

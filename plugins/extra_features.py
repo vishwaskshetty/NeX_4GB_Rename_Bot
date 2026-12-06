@@ -163,7 +163,8 @@ async def build_settings_panel(user_id: int, file_msg_id: int = None):
             InlineKeyboardButton("👁️ Vɪᴇᴡ Tʜᴜᴍʙ", callback_data="set_view_thumb")
         ],
         [
-            InlineKeyboardButton("🗑️ Dᴇʟ Tʜᴜᴍʙ", callback_data="set_del_thumb")
+            InlineKeyboardButton("🗑️ Dᴇʟ Tʜᴜᴍʙ", callback_data="set_del_thumb"),
+            InlineKeyboardButton(f"🖼️ Tʜᴜᴍʙ: {'✅' if settings.get('thumb_enabled', True) else '❌'}", callback_data="cb_toggle_thumb")
         ],
         [
             InlineKeyboardButton("📑 Cᴜꜱᴛᴏᴍ Cᴀᴘᴛɪᴏɴ", callback_data="cb_caption_menu"),
@@ -1131,13 +1132,6 @@ async def view_metadata(client, message):
 @Client.on_message(filters.private & filters.command("set_metadata"))
 async def set_metadata_cmd(client, message):
     user_id = message.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    if not is_prem:
-        return await message.reply_text(
-            "⚠️ <b>Custom Metadata is a Premium-Only Feature!</b>\n\nUpgrade via <code>/plan</code> to unlock.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💎 View Plans", callback_data="open_plans")]])
-        )
     if len(message.command) == 1:
         return await message.reply_text(
             "⚠️ <b>Please provide a metadata tag!</b>\n\n"
@@ -1157,13 +1151,6 @@ async def set_metadata_cmd(client, message):
 @Client.on_message(filters.private & filters.command("toggle_metadata"))
 async def toggle_metadata_cmd(client, message):
     user_id = message.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-    if not is_prem:
-        return await message.reply_text(
-            "⚠️ <b>Custom Metadata is a Premium-Only Feature!</b>\n\nUpgrade via <code>/plan</code> to unlock.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💎 View Plans", callback_data="open_plans")]])
-        )
     current = await db.get_metadata_bool(user_id)
     new_state = not current
     await db.set_metadata_bool(user_id, new_state)
