@@ -1656,24 +1656,68 @@ class Database:
         except Exception:
             return 0
 
+    async def get_user_rating(self, user_id: int):
+        try:
+            doc = await self.db.user_ratings.find_one({"_id": int(user_id)})
+            if doc:
+                return doc
+            legacy = await self.db.feedback.find_one(
+                {"user_id": int(user_id), "rating": {"$gte": 1, "$lte": 5}}
+            )
+            if legacy:
+                # Migrate legacy rating into unique user_ratings collection
+                await self.db.user_ratings.update_one(
+                    {"_id": int(user_id)},
+                    {"$setOnInsert": {
+                        "user_id": int(user_id),
+                        "name": legacy.get("name", "User"),
+                        "rating": int(legacy["rating"]),
+                        "comment": legacy.get("comment", ""),
+                        "ts": legacy.get("ts", time.time()),
+                    }},
+                    upsert=True,
+                )
+                return legacy
+        except Exception:
+            pass
+        return None
+
     async def save_feedback(self, user_id: int, name: str, rating: int, comment: str = "", context: str = ""):
         try:
+            r_val = int(rating)
+            if 1 <= r_val <= 5:
+                res = await self.db.user_ratings.update_one(
+                    {"_id": int(user_id)},
+                    {"$setOnInsert": {
+                        "user_id": int(user_id),
+                        "name": str(name or "User"),
+                        "rating": r_val,
+                        "comment": str(comment or "").strip(),
+                        "context": str(context or "").strip(),
+                        "ts": time.time(),
+                    }},
+                    upsert=True,
+                )
+                if res.upserted_id is None:
+                    return False  # Already rated
             doc = {
                 "user_id": int(user_id),
                 "name": str(name or "User"),
-                "rating": max(1, min(5, int(rating))),
+                "rating": max(0, min(5, r_val)),
                 "comment": str(comment or "").strip(),
                 "context": str(context or "").strip(),
                 "ts": time.time(),
             }
             await self.db.feedback.insert_one(doc)
+            return True
         except Exception:
-            pass
+            return False
 
     async def get_rating_stats(self) -> dict:
         try:
             pipeline = [
                 {"$match": {"rating": {"$gte": 1, "$lte": 5}}},
+                {"$group": {"_id": "$user_id", "rating": {"$first": "$rating"}}},
                 {"$group": {"_id": None, "avg": {"$avg": "$rating"}, "count": {"$sum": 1}}},
             ]
             res = await self.db.feedback.aggregate(pipeline).to_list(length=1)

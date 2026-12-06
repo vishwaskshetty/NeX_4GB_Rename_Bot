@@ -170,6 +170,8 @@ async def send_rating_prompt(client: Client, chat_id: int):
         settings = await db.get_bot_settings() or {}
         if not settings.get("feedback_enabled", True):
             return
+        if await db.get_user_rating(chat_id):
+            return  # Already rated: never spam again
         markup = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton("⭐ 1", callback_data="rate_star_1"),
@@ -744,6 +746,26 @@ async def rate_open_cb(client: Client, query: CallbackQuery):
             return await query.answer("💬 Feedback & Ratings are currently paused.", show_alert=True)
         f_id = int(query.matches[0].group(1))
         back_cb = f"back_to_file:{f_id}" if f_id > 0 else "start"
+        existing = await db.get_user_rating(query.from_user.id)
+        if existing:
+            stars = int(existing.get("rating", 5))
+            await edit_message_content(
+                query.message,
+                f"<b>✅ Yᴏᴜ Hᴀᴠᴇ Aʟʀᴇᴀᴅʏ Sᴜʙᴍɪᴛᴛᴇᴅ Yᴏᴜʀ Rᴀᴛɪɴɢ ({stars}⭐)! Tʜᴀɴᴋ Yᴏᴜ!</b>\n\n"
+                "<b>ʏᴏᴜ ᴄᴀɴ ꜱᴛɪʟʟ ꜱᴇɴᴅ ᴡʀɪᴛᴛᴇɴ ꜰᴇᴇᴅʙᴀᴄᴋ ᴏʀ ʀᴇǫᴜᴇꜱᴛ ᴀ ɴᴇᴡ ꜰᴇᴀᴛᴜʀᴇ ʙᴇʟᴏᴡ:</b>",
+                reply_markup=InlineKeyboardMarkup([
+                    [
+                        InlineKeyboardButton("💬 Sᴇɴᴅ Fᴇᴇᴅʙᴀᴄᴋ", callback_data="send_feedback_only"),
+                        InlineKeyboardButton("💡 Rᴇǫᴜᴇsᴛ Fᴇᴀᴛᴜʀᴇ", callback_data="req_feature"),
+                    ],
+                    [
+                        InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=back_cb),
+                        InlineKeyboardButton("❌ Cʟᴏꜱᴇ", callback_data="close"),
+                    ],
+                ]),
+            )
+            return await query.answer()
+
         markup = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton("⭐ 1", callback_data="rate_star_1"),
@@ -799,10 +821,49 @@ async def req_feature_cb(client: Client, query: CallbackQuery):
         await query.answer(f"❌ Error: {e}", show_alert=True)
 
 
+@Client.on_callback_query(filters.regex(r"^send_feedback_only$"))
+async def send_feedback_only_cb(client: Client, query: CallbackQuery):
+    try:
+        settings = await db.get_bot_settings() or {}
+        if not settings.get("feedback_enabled", True):
+            return await query.answer("💬 Feedback is currently paused.", show_alert=True)
+        USER_STATE[query.from_user.id] = "waiting_written_feedback"
+        await edit_message_content(
+            query.message,
+            "<b>💬 sᴇɴᴅ ᴡʀɪᴛᴛᴇɴ ꜰᴇᴇᴅʙᴀᴄᴋ</b>\n\n"
+            "<b>ᴛʏᴘᴇ ᴀɴᴅ sᴇɴᴅ ʏᴏᴜʀ ꜰᴇᴇᴅʙᴀᴄᴋ ᴍᴇssᴀɢᴇ ɴᴏᴡ:</b>",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data="start"),
+                    InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="cancel_user_input"),
+                ]
+            ]),
+        )
+        await query.answer()
+    except Exception as e:
+        traceback.print_exc()
+        await query.answer(f"❌ Error: {e}", show_alert=True)
+
+
 @Client.on_callback_query(filters.regex(r"^rate_star_([1-5])$"))
 async def rate_star_cb(client: Client, query: CallbackQuery):
     try:
         user_id = query.from_user.id
+        existing = await db.get_user_rating(user_id)
+        if existing:
+            stars = int(existing.get("rating", 5))
+            await edit_message_content(
+                query.message,
+                f"<b>✅ Yᴏᴜ Hᴀᴠᴇ Aʟʀᴇᴀᴅʏ Sᴜʙᴍɪᴛᴛᴇᴅ Yᴏᴜʀ Rᴀᴛɪɴɢ ({stars}⭐)! Tʜᴀɴᴋ Yᴏᴜ!</b>",
+                reply_markup=InlineKeyboardMarkup([
+                    [
+                        InlineKeyboardButton("💬 Sᴇɴᴅ Fᴇᴇᴅʙᴀᴄᴋ", callback_data="send_feedback_only"),
+                        InlineKeyboardButton("💡 Rᴇǫᴜᴇsᴛ Fᴇᴀᴛᴜʀᴇ", callback_data="req_feature"),
+                    ],
+                    [InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Sᴛᴀʀᴛ", callback_data="start")],
+                ]),
+            )
+            return await query.answer(f"✅ You have already submitted your rating ({stars}⭐)! Thank you!", show_alert=True)
         rating = int(query.matches[0].group(1))
         FEEDBACK_CTX[user_id] = {"rating": rating}
         USER_STATE[user_id] = "waiting_feedback_text"
@@ -866,6 +927,12 @@ async def _dump_to_log_channel(client: Client, user, kind_label: str, rating: Op
 async def rate_skip_cb(client: Client, query: CallbackQuery):
     try:
         user_id = query.from_user.id
+        existing = await db.get_user_rating(user_id)
+        if existing:
+            stars = int(existing.get("rating", 5))
+            USER_STATE.pop(user_id, None)
+            FEEDBACK_CTX.pop(user_id, None)
+            return await query.answer(f"✅ You have already submitted your rating ({stars}⭐)! Thank you!", show_alert=True)
         rating = int(query.matches[0].group(1))
         USER_STATE.pop(user_id, None)
         FEEDBACK_CTX.pop(user_id, None)
@@ -888,6 +955,7 @@ _TOOL_STATES = {
     "waiting_ss_times",
     "waiting_clip_wm_range",
     "waiting_feedback_text",
+    "waiting_written_feedback",
     "waiting_feature_text",
 }
 
@@ -916,6 +984,15 @@ async def tools_state_input_handler(client: Client, message: Message):
             await _dump_to_log_channel(client, message.from_user, "Rating & Feedback", rating, text_val)
             return await message.reply_text(
                 f"✅ <b>ᴛʜᴀɴᴋ ʏᴏᴜ! ʏᴏᴜʀ {rating}/5 ⭐ ʀᴀᴛɪɴɢ &amp; ꜰᴇᴇᴅʙᴀᴄᴋ ʜᴀᴠᴇ ʙᴇᴇɴ sᴇɴᴛ.</b>\n\n⚡ @Nex_bots",
+                **safe_reply_params(message.id),
+            )
+
+        if state == "waiting_written_feedback":
+            USER_STATE.pop(user_id, None)
+            await _dump_to_log_channel(client, message.from_user, "Written Feedback", None, text_val)
+            return await message.reply_text(
+                "✅ <b>ᴛʜᴀɴᴋ ʏᴏᴜ! ʏᴏᴜʀ ꜰᴇᴇᴅʙᴀᴄᴋ ʜᴀs ʙᴇᴇɴ sᴇɴᴛ ᴛᴏ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ. 💬</b>\n\n⚡ @Nex_bots",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ ᴛᴏ Sᴛᴀʀᴛ", callback_data="start")]]),
                 **safe_reply_params(message.id),
             )
 
