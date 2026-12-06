@@ -1330,11 +1330,12 @@ async def generate_sample_range(input_path: str, output_path: str, start_sec: fl
     """
     Exports a timeline sample clip in exact original quality with zero re-encoding.
     """
+    clip_dur = max(1.0, float(end_sec) - float(start_sec))
     cmd = [
         "ffmpeg", "-y",
         "-ss", f"{float(start_sec):.3f}",
-        "-to", f"{float(end_sec):.3f}",
         "-i", input_path,
+        "-t", f"{clip_dur:.3f}",
         "-map", "0",
         "-c", "copy",
         "-avoid_negative_ts", "make_zero",

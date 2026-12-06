@@ -44,6 +44,7 @@ from plugins.file_rename import (
     get_optimal_work_dir,
 )
 from bot import app_4gb
+from route import register_stream_token, unregister_stream_token, get_stream_url
 
 TOOL_CTX = ExpiringStateDict(DEFAULT_TTL=600.0)
 MEDIAINFO_CACHE = ExpiringStateDict(DEFAULT_TTL=600.0)
@@ -1031,18 +1032,20 @@ async def _run_sample_range_task(
     user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
 
     ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
-    ms = await reply_target.reply_text("<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ sᴀᴍᴘʟᴇ... 📥</b>")
-    work_dir = get_optimal_work_dir(user_id, file_size)
+    ms = await reply_target.reply_text("<b>🎬 ꜱᴛʀᴇᴀᴍɪɴɢ ꜰᴏʀ ɪɴꜱᴛᴀɴᴛ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ ꜱᴀᴍᴘʟᴇ... ⚡</b>")
+    work_dir = get_optimal_work_dir(user_id, 32 * 1024 * 1024)
+    os.makedirs(work_dir, exist_ok=True)
     ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
     input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
     base_name, _ = os.path.splitext(filename)
     sample_path = os.path.join(work_dir, f"sample_{base_name}.mkv")
+    stream_token = register_stream_token(client, file_msg, file_size)
+    stream_url = get_stream_url(stream_token)
 
     try:
-        if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴀᴍᴘʟᴇ... 📥</b>", user_tier):
-            return await ms.edit("❌ <b>Download failed. Please try again.</b>")
-
-        actual_dur, _, _ = await get_video_duration_and_dims(input_path)
+        actual_dur = _get_msg_duration(file_msg)
+        if not actual_dur:
+            actual_dur, _, _ = await get_video_duration_and_dims(stream_url)
         if auto_middle or start_sec is None or end_sec is None:
             dur = actual_dur or 60
             if dur <= 30:
@@ -1053,8 +1056,13 @@ async def _run_sample_range_task(
         elif actual_dur > 0 and end_sec > actual_dur:
             return await ms.edit(f"❌ <b>Requested end ({format_hhmmss(end_sec)}) exceeds video duration ({format_hhmmss(actual_dur)}).</b>")
 
-        await ms.edit(f"<b>🎬 ᴄᴜᴛᴛɪɴɢ sᴀᴍᴘʟᴇ ({format_hhmmss(start_sec)} - {format_hhmmss(end_sec)})... ⚡</b>")
-        ok, err_msg = await generate_sample_range(input_path, sample_path, start_sec, end_sec)
+        await ms.edit(f"<b>🎬 ᴄᴜᴛᴛɪɴɢ sᴀᴍᴘʟᴇ ({format_hhmmss(start_sec)} - {format_hhmmss(end_sec)}) ᴠɪᴀ ꜱᴛʀᴇᴀᴍ... ⚡</b>")
+        ok, err_msg = await generate_sample_range(stream_url, sample_path, start_sec, end_sec)
+        if not ok:
+            await ms.edit("<b>📥 ꜱᴛʀᴇᴀᴍ ꜱᴇᴇᴋ ꜰᴀʟʟʙᴀᴄᴋ: ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ ꜰᴀꜱᴛ...</b>")
+            if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>🎬 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴀᴍᴘʟᴇ... 📥</b>", user_tier):
+                return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+            ok, err_msg = await generate_sample_range(input_path, sample_path, start_sec, end_sec)
         if not ok:
             return await ms.edit(f"❌ <b>Sample extraction failed:</b> <code>{html.escape(err_msg)}</code>")
 
@@ -1088,6 +1096,7 @@ async def _run_sample_range_task(
         traceback.print_exc()
         await ms.edit(f"❌ <b>Sample Error:</b> <code>{html.escape(str(e)[:250])}</code>")
     finally:
+        unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
         ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
         if os.path.exists(work_dir):
@@ -1106,17 +1115,19 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
     user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
 
     ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
-    ms = await reply_target.reply_text("<b>📸 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ʜᴅ sᴄʀᴇᴇɴsʜᴏᴛs... 📥</b>")
-    work_dir = get_optimal_work_dir(user_id, file_size)
+    ms = await reply_target.reply_text("<b>📸 ꜱᴛʀᴇᴀᴍɪɴɢ ɪɴꜱᴛᴀɴᴛ ʜᴅ ꜱᴄʀᴇᴇɴꜱʜᴏᴛꜱ... ⚡</b>")
+    work_dir = get_optimal_work_dir(user_id, 32 * 1024 * 1024)
+    os.makedirs(work_dir, exist_ok=True)
     ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
     input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
     ss_dir = os.path.join(work_dir, "screenshots")
+    stream_token = register_stream_token(client, file_msg, file_size)
+    stream_url = get_stream_url(stream_token)
 
     try:
-        if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>📸 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴄʀᴇᴇɴsʜᴏᴛs... 📥</b>", user_tier):
-            return await ms.edit("❌ <b>Download failed. Please try again.</b>")
-
-        actual_dur, _, _ = await get_video_duration_and_dims(input_path)
+        actual_dur = _get_msg_duration(file_msg)
+        if not actual_dur:
+            actual_dur, _, _ = await get_video_duration_and_dims(stream_url)
         dur = actual_dur or 300
         if not timestamps:
             step = dur / 6.0
@@ -1126,8 +1137,13 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
             if not timestamps:
                 return await ms.edit(f"❌ <b>All timestamps exceed video duration ({format_hhmmss(dur)}).</b>")
 
-        await ms.edit(f"<b>📸 ᴇxᴛʀᴀᴄᴛɪɴɢ {len(timestamps)} ᴏʀɪɢɪɴᴀʟ-ʀᴇs sᴄʀᴇᴇɴsʜᴏᴛ(s)... ⚡</b>")
-        shots = await generate_screenshots_at_timestamps(input_path, ss_dir, timestamps)
+        await ms.edit(f"<b>📸 ᴇxᴛʀᴀᴄᴛɪɴɢ {len(timestamps)} ʜᴅ sᴄʀᴇᴇɴsʜᴏᴛ(s) ᴠɪᴀ ꜱᴛʀᴇᴀᴍ... ⚡</b>")
+        shots = await generate_screenshots_at_timestamps(stream_url, ss_dir, timestamps)
+        if not shots:
+            await ms.edit("<b>📥 ꜱᴛʀᴇᴀᴍ ꜱᴇᴇᴋ ꜰᴀʟʟʙᴀᴄᴋ: ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ ꜰᴀꜱᴛ...</b>")
+            if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>📸 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ sᴄʀᴇᴇɴsʜᴏᴛs... 📥</b>", user_tier):
+                return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+            shots = await generate_screenshots_at_timestamps(input_path, ss_dir, timestamps)
         if not shots:
             return await ms.edit("❌ <b>Failed to extract screenshots.</b>")
 
@@ -1150,6 +1166,7 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
         traceback.print_exc()
         await ms.edit(f"❌ <b>Screenshots Error:</b> <code>{html.escape(str(e)[:250])}</code>")
     finally:
+        unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
         ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
         if os.path.exists(work_dir):
@@ -1175,19 +1192,21 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
     user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
 
     ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
-    ms = await reply_target.reply_text("<b>💧 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴠɪᴅᴇᴏ ꜰᴏʀ ꜰʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ... 📥</b>")
-    work_dir = get_optimal_work_dir(user_id, file_size)
+    ms = await reply_target.reply_text("<b>💧 ꜱᴛʀᴇᴀᴍɪɴɢ ꜰᴏʀ ɪɴꜱᴛᴀɴᴛ ꜰʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ... ⚡</b>")
+    work_dir = get_optimal_work_dir(user_id, 32 * 1024 * 1024)
+    os.makedirs(work_dir, exist_ok=True)
     ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))
     input_path = os.path.join(work_dir, re.sub(r'[\\/*?:"<>|]', "_", filename))
     base_name, _ = os.path.splitext(filename)
     out_path = os.path.join(work_dir, f"wm_{base_name}.mp4")
     logo_path = None
+    stream_token = register_stream_token(client, file_msg, file_size)
+    stream_url = get_stream_url(stream_token)
 
     try:
-        if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>💧 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ᴡᴀᴛᴇʀᴍᴀʀᴋ... 📥</b>", user_tier):
-            return await ms.edit("❌ <b>Download failed. Please try again.</b>")
-
-        actual_dur, _, _ = await get_video_duration_and_dims(input_path)
+        actual_dur = _get_msg_duration(file_msg)
+        if not actual_dur:
+            actual_dur, _, _ = await get_video_duration_and_dims(stream_url)
         if actual_dur > 0 and (start_sec + clip_dur) > actual_dur:
             return await ms.edit(f"❌ <b>Requested range exceeds video duration ({format_hhmmss(actual_dur)}).</b>")
 
@@ -1206,11 +1225,11 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
             wm_type = "text"
 
         await ms.edit(
-            f"<b>💧 ʙᴜʀɴɪɴɢ ꜰʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ ({int(clip_dur)}s)... ⚡</b>\n\n"
+            f"<b>💧 ʙᴜʀɴɪɴɢ ꜰʀᴇᴇᴢᴇ-ꜰʀᴇᴇ ᴡᴀᴛᴇʀᴍᴀʀᴋ ({int(clip_dur)}s) ᴠɪᴀ ꜱᴛʀᴇᴀᴍ... ⚡</b>\n\n"
             "<i>Single-pass CFR encoding for 100% smooth playback...</i>"
         )
         ok, err_msg = await apply_clip_watermark(
-            input_path=input_path,
+            input_path=stream_url,
             output_path=out_path,
             start_sec=start_sec,
             dur_sec=clip_dur,
@@ -1221,6 +1240,22 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
             opacity=wm_info.get("opacity", 0.78),
             color=wm_info.get("color", "white"),
         )
+        if not ok:
+            await ms.edit("<b>📥 ꜱᴛʀᴇᴀᴍ ꜱᴇᴇᴋ ꜰᴀʟʟʙᴀᴄᴋ: ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰɪʟᴇ ꜰᴀꜱᴛ...</b>")
+            if not await _download_with_fallback(client, file_msg, input_path, ms, "<b>💧 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ᴡᴀᴛᴇʀᴍᴀʀᴋ... 📥</b>", user_tier):
+                return await ms.edit("❌ <b>Download failed. Please try again.</b>")
+            ok, err_msg = await apply_clip_watermark(
+                input_path=input_path,
+                output_path=out_path,
+                start_sec=start_sec,
+                dur_sec=clip_dur,
+                text=wm_text,
+                wm_type=wm_type,
+                image_path=logo_path,
+                position=wm_info.get("position", "top_left"),
+                opacity=wm_info.get("opacity", 0.78),
+                color=wm_info.get("color", "white"),
+            )
         if not ok:
             return await ms.edit(f"❌ <b>Watermark failed:</b> <code>{html.escape(err_msg)}</code>")
 
@@ -1261,6 +1296,7 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
         traceback.print_exc()
         await ms.edit(f"❌ <b>Watermark Error:</b> <code>{html.escape(str(e)[:250])}</code>")
     finally:
+        unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
         ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
         if os.path.exists(work_dir):

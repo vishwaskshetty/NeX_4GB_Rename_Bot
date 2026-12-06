@@ -51,19 +51,19 @@ async def _fast_save_file(self, path, *args, **kwargs):
 Client.save_file = _fast_save_file
 
 # High-Speed MTProto Configuration: Multi-Socket chunk streaming with parallel worker coroutines
-CHUNK_SIZE = 512 * 1024              # 512KB (524288 bytes) per chunk for Telegram upload.GetFile & SaveBigFilePart
-UPLOAD_PART_SIZE = 512 * 1024        # 512KB (524288 bytes) per part for parallel upload (MTProto limit)
-DL_POOL_SIZE = 8                     # 8 parallel TCP download sockets (Telegram Premium)
-DL_POOL_SIZE_PREM = 8                # 8 parallel TCP sockets on app_4gb (Telegram Premium)
-DL_POOL_SIZE_BOT = 4                 # 4 parallel TCP sockets on bot client (fallback)
+CHUNK_SIZE = 1024 * 1024             # 1MB (1048576 bytes) per chunk for Telegram upload.GetFile
+UPLOAD_PART_SIZE = 512 * 1024        # 512KB (524288 bytes) per part for SaveBigFilePart (Telegram max limit)
+DL_POOL_SIZE = 10                    # 10 parallel TCP download sockets
+DL_POOL_SIZE_PREM = 10               # 10 parallel TCP sockets on app_4gb
+DL_POOL_SIZE_BOT = 8                 # 8 parallel TCP sockets on bot client
 UL_POOL_SIZE = 10                    # 10 parallel TCP upload sockets
-DL_WORKERS = 16                      # 16 download workers
-UL_WORKERS = 10                      # 10 concurrent upload workers (8-12 workers optimal for MTProto)
-QUEUE_SIZE = 48                      # 48 * 512KB = 24MB RAM ring buffer per active task (512KB / 1MB aligned)
-BUFFER_SIZE = 24 * 1024 * 1024       # 24MB RAM write/read buffer (48MB RAM across 2 concurrent tasks = ~96MB total)
-CONCURRENT_WORKERS_PREM = 16         # 16 concurrent MTProto worker coroutines
-CONCURRENT_WORKERS_FREE = 16         # 16 concurrent MTProto worker coroutines
-CONCURRENT_WORKERS = 16              # 16 concurrent MTProto worker coroutines
+DL_WORKERS = 12                      # 12 parallel async download workers
+UL_WORKERS = 10                      # 10 parallel async upload workers
+QUEUE_SIZE = 32                      # 32 * 1MB = 32MB RAM ring buffer per active task
+BUFFER_SIZE = 32 * 1024 * 1024       # 32MB RAM write/read buffer
+CONCURRENT_WORKERS_PREM = 12         # 12 concurrent MTProto worker coroutines
+CONCURRENT_WORKERS_FREE = 12         # 12 concurrent MTProto worker coroutines
+CONCURRENT_WORKERS = 12              # 12 concurrent MTProto worker coroutines
 
 # Activity timestamp to detect idle TCP sockets and trigger auto-reset (> 120s)
 _LAST_POOL_ACTIVITY: float = time.time()
