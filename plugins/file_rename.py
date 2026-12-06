@@ -243,12 +243,15 @@ async def rename_start(client, message):
         except Exception:
             pass
 
-    # Check 3-Tier Limits (Max File Size & Daily Bandwidth)
+    # Check 3-Tier Limits & Bot Settings
+    bot_settings = await db.get_bot_settings() or {}
     prem_info = await db.get_premium_info(user_id)
     user_tier = prem_info.get("tier", 0)
     tier_limits = TIER_LIMITS.get(user_tier, TIER_LIMITS[0])
     max_size = tier_limits["max_file_size"]
     daily_limit = tier_limits["daily_bytes"]
+    is_owner = (user_id in Config.ADMIN)
+    pub_rename_on = bool(bot_settings.get("public_rename_enabled", False))
 
     # Cache active media file context for user
     USER_FILE_CONTEXT[user_id] = {
@@ -263,78 +266,38 @@ async def rename_start(client, message):
         "dcid": dcid
     }
 
-    # 2GB+ File Cap for Free Users
-    if file_size > (2 * 1024 * 1024 * 1024) and user_tier == 0 and user_id not in Config.ADMIN:
-        has_trial = await db.has_claimed_trial(user_id)
-        bot_settings = await db.get_bot_settings()
-        row = [InlineKeyboardButton("💎 View Premium Plans", callback_data="open_plans")]
-        if not has_trial and bot_settings.get("trial_enabled", True):
-            row.insert(0, InlineKeyboardButton("🎁 Claim 3-Day Free 4GB Trial", callback_data="claim_trial_cb"))
-        return await message.reply_text(
-            f"⚠️ <b>2GB Free Tier Limit!</b>\n\n"
-            f"📦 <b>Your File:</b> <code>{humanbytes(file_size)}</code>\n"
-            f"🆓 <b>Free Limit:</b> <code>2.00 GB max per file</code>\n"
-            f"💎 <b>Premium Limit:</b> <code>4.00 GB max per file</code>\n\n"
-            f"<i>Upgrade to Premium to rename files up to 4GB!</i>",
-            reply_markup=InlineKeyboardMarkup([
-                row,
-                [InlineKeyboardButton("❌ Close", callback_data="close")]
-            ]),
-            quote=True
-        )
+    if (is_owner or pub_rename_on) and not is_owner:
+        if file_size > max_size:
+            await message.reply_text(
+                f"⭐ <b>File Size Limit Exceeded!</b>\n\n"
+                f"Your plan (<b>{prem_info['plan_name']}</b>) allows files up to <b>{humanbytes(max_size)}</b>.\n"
+                f"Upgrade to Premium for full 4GB files!",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("💎 View Premium Plans", callback_data="open_plans")],
+                    [InlineKeyboardButton("💬 Support Bot", url="https://t.me/NexCRSupportbot")]
+                ]),
+                quote=True
+            )
+            return
 
-    if file_size > max_size and user_id not in Config.ADMIN:
-        await message.reply_text(
-            f"⭐ <b>File Size Limit Exceeded!</b>\n\n"
-            f"Your plan (<b>{prem_info['plan_name']}</b>) allows files up to <b>{humanbytes(max_size)}</b>.\n"
-            f"Upgrade to Premium for full 4GB files!",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("💎 View Premium Plans", callback_data="open_plans")],
-                [InlineKeyboardButton("💬 Support Bot", url="https://t.me/NexCRSupportbot")]
-            ]),
-            quote=True
-        )
-        return
+        # Check daily bandwidth
+        user_usage = await db.get_user_usage(user_id)
+        daily_used = user_usage.get("daily_bytes", 0)
+        if (daily_used + file_size) > daily_limit:
+            await message.reply_text(
+                f"⚠️ <b>Daily Bandwidth Limit Exceeded!</b>\n\n"
+                f"Plan: <b>{prem_info['plan_name']}</b>\n"
+                f"Used Today: <b>{humanbytes(daily_used)}</b> / <b>{humanbytes(daily_limit)}</b>\n\n"
+                f"Upgrade your plan for higher daily limits or unlimited transfers!",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("💎 View Premium Plans", callback_data="open_plans")],
+                    [InlineKeyboardButton("💬 Support Bot", url="https://t.me/NexCRSupportbot")]
+                ]),
+                quote=True
+            )
+            return
 
-    # Check daily bandwidth
-    user_usage = await db.get_user_usage(user_id)
-    daily_used = user_usage.get("daily_bytes", 0)
-    if (daily_used + file_size) > daily_limit and user_id not in Config.ADMIN:
-        await message.reply_text(
-            f"⚠️ <b>Daily Bandwidth Limit Exceeded!</b>\n\n"
-            f"Plan: <b>{prem_info['plan_name']}</b>\n"
-            f"Used Today: <b>{humanbytes(daily_used)}</b> / <b>{humanbytes(daily_limit)}</b>\n\n"
-            f"Upgrade your plan for higher daily limits or unlimited transfers!",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("💎 View Premium Plans", callback_data="open_plans")],
-                [InlineKeyboardButton("💬 Support Bot", url="https://t.me/NexCRSupportbot")]
-            ]),
-            quote=True
-        )
-        return
-
-    # Check 4GB Secondary Client
-    client_4gb = getattr(client, "app_4gb", None) or app_4gb
-    mode_4gb_on = bool(bot_settings.get("mode_4gb_enabled", False))
-    is_app4gb_ready = bool(
-        mode_4gb_on
-        and client_4gb
-        and getattr(client, "app_4gb_started", False)
-        and getattr(client, "app_4gb_is_premium", False)
-    )
-    if file_size > (2 * 1024 * 1024 * 1024) and not is_app4gb_ready:
-        await message.reply_text(
-            "🚫 <b>2GB–4GB Premium Uploads Are Currently Paused!</b>\n\n"
-            "<i>Files under 2GB are fully supported via standard Bot API.\n"
-            "Want 4GB rename back? Support the developer to help cover Telegram Premium &amp; server costs!</i>",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("💝 Dᴏɴᴀᴛᴇ / Sᴜᴘᴘᴏʀᴛ Dᴇᴠ", callback_data="donate_from_file:0")],
-                [InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close")]
-            ]),
-            quote=True
-        )
-        return
-
+    # Always show NeX Media Info / Tools menu (including >2GB files so MediaInfo works via 10MB streaming)
     media_info_text, markup = await build_media_info_view(client, user_id, message, message.id)
     reply_kwargs = safe_reply_params(message.id)
     await message.reply_text(

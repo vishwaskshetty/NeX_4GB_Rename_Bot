@@ -657,7 +657,7 @@ async def fast_upload(
                 await queue.put(None)
 
     async def worker(worker_id: int):
-        nonlocal uploaded_bytes
+        nonlocal uploaded_bytes, last_progress_time
         global _LAST_POOL_ACTIVITY
         while True:
             if error_holder:
