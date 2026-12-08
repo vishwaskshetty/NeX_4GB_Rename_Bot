@@ -253,7 +253,17 @@ async def rename_start(client, message):
     is_owner = (user_id in Config.ADMIN)
     pub_rename_on = bool(bot_settings.get("public_rename_enabled", False))
 
-    # Cache active media file context for user
+    # Cache active media file context for user (survives message edits/deletes)
+    cached_dur = 0
+    if message.video:
+        cached_dur = int(getattr(message.video, "duration", 0) or 0)
+    elif message.document and getattr(message.document, "attributes", None):
+        for attr in message.document.attributes:
+            d = int(getattr(attr, "duration", 0) or 0)
+            if d > 0:
+                cached_dur = d
+                break
+
     USER_FILE_CONTEXT[user_id] = {
         "file_msg_id": message.id,
         "chat_id": message.chat.id,
@@ -263,7 +273,9 @@ async def rename_start(client, message):
         "is_video": is_video,
         "file_extension": file_extension,
         "mime_type": mime_type,
-        "dcid": dcid
+        "dcid": dcid,
+        "duration": cached_dur,
+        "file_msg": message,
     }
 
     if (is_owner or pub_rename_on) and not is_owner:
@@ -1011,14 +1023,6 @@ async def remux_action_cb(client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^(?:file_wm_settings(?::(\d+))?|watermark_action(?:_(\d+))?)$"))
 async def watermark_action_cb(client, query: CallbackQuery):
     user_id = query.from_user.id
-    prem_info = await db.get_premium_info(user_id)
-    is_prem = (prem_info.get("tier", 0) >= 1) or (user_id in Config.ADMIN)
-
-    if not is_prem:
-        return await query.answer(
-            "💎 Video Watermark is a Premium Feature!\n\nUpgrade via /plan to burn custom text or logo watermarks onto your videos.",
-            show_alert=True
-        )
 
     m1 = query.matches[0].group(1) if query.matches and query.matches[0].groups() else None
     m2 = query.matches[0].group(2) if query.matches and len(query.matches[0].groups()) > 1 else None

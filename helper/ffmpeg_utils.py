@@ -12,7 +12,7 @@ import random
 import logging
 import json
 import subprocess
-from typing import Tuple, List, Dict
+from typing import Tuple, List, Dict, Optional
 from PIL import Image
 
 logger = logging.getLogger(__name__)
@@ -47,12 +47,77 @@ def _wrap_nice(cmd: List[str]) -> List[str]:
     return cmd
 
 
+async def _run_ffprobe_json(cmd: List[str], timeout: float = 15.0) -> Optional[dict]:
+    """Runs ffprobe with a strict timeout and kills the subprocess on timeout."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        if not stdout:
+            return None
+        return json.loads(stdout.decode("utf-8", errors="ignore"))
+    except asyncio.TimeoutError:
+        logger.warning(f"ffprobe timed out after {timeout}s")
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        return None
+    except Exception as e:
+        logger.warning(f"ffprobe error: {e}")
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        return None
+
+
+async def _run_subprocess_text(cmd: List[str], timeout: float = 15.0) -> str:
+    """Runs a probe subprocess with a strict timeout and kills on timeout."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_wrap_nice(cmd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        return stdout.decode("utf-8", errors="ignore") if stdout else ""
+    except asyncio.TimeoutError:
+        logger.warning(f"subprocess probe timed out after {timeout}s")
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        return ""
+    except Exception as e:
+        logger.warning(f"subprocess probe error: {e}")
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        return ""
+
+
 async def get_smart_audio_args(input_path: str, audio_idx: int = 0) -> Tuple[List[str], bool, bool]:
     """
-    Probes the selected audio stream via ffprobe and returns (ffmpeg_audio_args, has_audio, was_transcoded).
+    Probes the selected audio stream via ffprobe (15s timeout) and returns (ffmpeg_audio_args, has_audio, was_transcoded).
     - If aac/mp3 with <= 2 channels: -c:a copy
     - Otherwise (eac3, ac3, dts, truehd, flac, opus, or >2 channels): -c:a aac -b:a 192k -ac 2
-    - If 0 audio streams: ([], False, False)
+    - If ffprobe confirms 0 audio streams: ([], False, False)
+    - If ffprobe times out/fails: falls back to -c:a aac -b:a 192k -ac 2 so audio is preserved.
     """
     cmd = [
         "ffprobe", "-v", "quiet",
@@ -62,15 +127,9 @@ async def get_smart_audio_args(input_path: str, audio_idx: int = 0) -> Tuple[Lis
         input_path,
     ]
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *_wrap_nice(cmd),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await proc.communicate()
-        if not stdout:
-            return [], False, False
-        data = json.loads(stdout.decode("utf-8", errors="ignore"))
+        data = await _run_ffprobe_json(cmd, timeout=15.0)
+        if data is None:
+            return ["-c:a", "aac", "-b:a", "192k", "-ac", "2"], True, True
         streams = data.get("streams", []) or []
         if not streams:
             return [], False, False
@@ -510,14 +569,8 @@ async def get_video_stream_details(file_path: str) -> dict:
             "-of", "json",
             file_path
         ]
-        proc = await asyncio.create_subprocess_exec(
-            *_wrap_nice(cmd),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        stdout, _ = await proc.communicate()
-        if stdout:
-            data = json.loads(stdout.decode('utf-8', errors='ignore'))
+        data = await _run_ffprobe_json(cmd, timeout=15.0)
+        if data:
             if "format" in data and "duration" in data["format"]:
                 try:
                     details["duration"] = float(data["format"]["duration"])
@@ -559,15 +612,10 @@ async def get_keyframes_in_window(file_path: str, start_sec: float, end_sec: flo
         file_path
     ]
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *_wrap_nice(cmd),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        stdout, _ = await proc.communicate()
+        stdout_text = await _run_subprocess_text(cmd, timeout=15.0)
         pts_list = []
-        if stdout:
-            for line in stdout.decode('utf-8', errors='ignore').splitlines():
+        if stdout_text:
+            for line in stdout_text.splitlines():
                 line = line.strip()
                 if line:
                     try:
@@ -1021,7 +1069,7 @@ async def get_video_duration_and_dims(file_path: str) -> Tuple[int, int, int]:
     width = 0
     height = 0
 
-    # 1. Try ffprobe (fast & accurate)
+    # 1. Try ffprobe (fast & accurate, 15s timeout)
     try:
         cmd = [
             "ffprobe", "-v", "error",
@@ -1029,14 +1077,8 @@ async def get_video_duration_and_dims(file_path: str) -> Tuple[int, int, int]:
             "-of", "json",
             file_path
         ]
-        proc = await asyncio.create_subprocess_exec(
-            *_wrap_nice(cmd),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        stdout, _ = await proc.communicate()
-        if stdout:
-            data = json.loads(stdout.decode())
+        data = await _run_ffprobe_json(cmd, timeout=15.0)
+        if data:
             if "format" in data and "duration" in data["format"]:
                 try:
                     duration = int(float(data["format"]["duration"]))
@@ -1087,14 +1129,8 @@ async def get_media_streams(file_path: str) -> Dict[str, list]:
             "-show_streams",
             file_path
         ]
-        proc = await asyncio.create_subprocess_exec(
-            *_wrap_nice(cmd),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        stdout, _ = await proc.communicate()
-        if stdout:
-            data = json.loads(stdout.decode())
+        data = await _run_ffprobe_json(cmd, timeout=15.0)
+        if data:
             for stream in data.get("streams", []):
                 stype = stream.get("codec_type")
                 tags = stream.get("tags", {})
@@ -1447,33 +1483,12 @@ async def extract_mediainfo(input_path: str, filename: str, file_size: int) -> T
         "-show_chapters",
         input_path,
     ]
-    data = {}
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *_wrap_nice(cmd),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await proc.communicate()
-        if stdout:
-            data = json.loads(stdout.decode("utf-8", errors="ignore"))
-    except Exception as e:
-        print(f"extract_mediainfo ffprobe error: {e}", flush=True)
+    data = await _run_ffprobe_json(cmd, timeout=15.0) or {}
 
     # Also run mediainfo CLI if installed (e.g. in Docker)
     mi_cli_text = ""
     if shutil.which("mediainfo"):
-        try:
-            mi_proc = await asyncio.create_subprocess_exec(
-                *_wrap_nice(["mediainfo", input_path]),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            mi_out, _ = await mi_proc.communicate()
-            if mi_out:
-                mi_cli_text = mi_out.decode("utf-8", errors="ignore").strip()
-        except Exception as me:
-            print(f"extract_mediainfo CLI note: {me}", flush=True)
+        mi_cli_text = (await _run_subprocess_text(["mediainfo", input_path], timeout=15.0)).strip()
 
     fmt = data.get("format", {}) or {}
     streams = data.get("streams", []) or []
@@ -1626,15 +1641,9 @@ async def list_extractable_tracks(input_path: str) -> dict:
     ]
     res = {"audio": [], "subtitles": []}
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *_wrap_nice(cmd),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await proc.communicate()
-        if not stdout:
+        data = await _run_ffprobe_json(cmd, timeout=15.0)
+        if not data:
             return res
-        data = json.loads(stdout.decode("utf-8", errors="ignore"))
         a_idx = 0
         s_idx = 0
         for st in data.get("streams", []) or []:

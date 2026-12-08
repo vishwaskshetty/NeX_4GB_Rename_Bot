@@ -123,7 +123,8 @@ def parse_time_range(text: str) -> Optional[Tuple[float, float]]:
 
 
 async def _resolve_file_msg(client: Client, chat_id: int, user_id: int, f_id: int = 0):
-    target_id = f_id or USER_FILE_CONTEXT.get(user_id, {}).get("file_msg_id")
+    ctx = USER_FILE_CONTEXT.get(user_id) or {}
+    target_id = f_id or ctx.get("file_msg_id")
     if target_id:
         try:
             msg = await client.get_messages(chat_id, int(target_id))
@@ -131,6 +132,10 @@ async def _resolve_file_msg(client: Client, chat_id: int, user_id: int, f_id: in
                 return msg
         except Exception:
             pass
+    cached_msg = ctx.get("file_msg")
+    if cached_msg and (not f_id or ctx.get("file_msg_id") == f_id):
+        if getattr(cached_msg, "document", None) or getattr(cached_msg, "video", None) or getattr(cached_msg, "audio", None):
+            return cached_msg
     return None
 
 
@@ -380,6 +385,11 @@ async def pub_sample_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -427,53 +437,69 @@ async def _prepare_sample_with_audio_picker(
         else await ui_msg.reply_text("<b>🔍 ᴄʜᴇᴄᴋɪɴɢ ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋꜱ... ⏳</b>")
     ) or ui_msg
 
-    audio_tracks = []
-    token = register_stream_token(client, file_msg, file_size)
     try:
-        tracks = await list_extractable_tracks(get_stream_url(token))
-        audio_tracks = tracks.get("audio", [])
-    except Exception:
         audio_tracks = []
-    finally:
-        unregister_stream_token(token)
-
-    if not audio_tracks:
+        token = register_stream_token(client, file_msg, file_size)
         try:
-            tracks = await _probe_tracks_fast(client, file_msg, user_id, file_size, filename)
+            tracks = await asyncio.wait_for(list_extractable_tracks(get_stream_url(token)), timeout=16.0)
             audio_tracks = tracks.get("audio", [])
         except Exception:
             audio_tracks = []
+        finally:
+            unregister_stream_token(token)
 
-    if len(audio_tracks) >= 2:
-        TOOL_CTX[user_id] = {
-            "f_id": f_id,
-            "start_sec": start_sec,
-            "end_sec": end_sec,
-            "auto_middle": auto_middle,
-        }
-        rows = []
-        for t in audio_tracks[:10]:
-            lbl = f"🎧 {t['a_idx']+1}. [{t['lang']}] {t['codec'].upper()} {t['channels']}"
-            rows.append([InlineKeyboardButton(lbl[:30], callback_data=f"smp_aud_{f_id}_{t['a_idx']}")])
-        rows.append([
-            InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"pub_sample_{f_id}"),
-            InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close"),
-        ])
-        return await edit_message_content(
-            status_msg,
-            f"<b>🎧 Sᴇʟᴇᴄᴛ Aᴜᴅɪᴏ Tʀᴀᴄᴋ ꜰᴏʀ Sᴀᴍᴘʟᴇ ({len(audio_tracks)} Tʀᴀᴄᴋꜱ):</b>\n\n"
-            "<b>ᴛᴀᴘ ᴛʜᴇ ᴀᴜᴅɪᴏ ʟᴀɴɢᴜᴀɢᴇ ʏᴏᴜ ᴡᴀɴᴛ ɪɴ ʏᴏᴜʀ ꜱᴀᴍᴘʟᴇ ᴠɪᴅᴇᴏ:</b>",
-            reply_markup=InlineKeyboardMarkup(rows),
+        if not audio_tracks:
+            try:
+                tracks = await asyncio.wait_for(
+                    _probe_tracks_fast(client, file_msg, user_id, file_size, filename, allow_full_download=False),
+                    timeout=18.0,
+                )
+                audio_tracks = tracks.get("audio", [])
+            except Exception:
+                audio_tracks = []
+
+        if len(audio_tracks) >= 2:
+            TOOL_CTX[user_id] = {
+                "f_id": f_id,
+                "start_sec": start_sec,
+                "end_sec": end_sec,
+                "auto_middle": auto_middle,
+            }
+            rows = []
+            for t in audio_tracks[:10]:
+                lbl = f"🎧 {t['a_idx']+1}. [{t['lang']}] {t['codec'].upper()} {t['channels']}"
+                rows.append([InlineKeyboardButton(lbl[:30], callback_data=f"smp_aud_{f_id}_{t['a_idx']}")])
+            rows.append([
+                InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"pub_sample_{f_id}"),
+                InlineKeyboardButton("❌ Cᴀɴᴄᴇʟ", callback_data="close"),
+            ])
+            return await edit_message_content(
+                status_msg,
+                f"<b>🎧 Sᴇʟᴇᴄᴛ Aᴜᴅɪᴏ Tʀᴀᴄᴋ ꜰᴏʀ Sᴀᴍᴘʟᴇ ({len(audio_tracks)} Tʀᴀᴄᴋꜱ):</b>\n\n"
+                "<b>ᴛᴀᴘ ᴛʜᴇ ᴀᴜᴅɪᴏ ʟᴀɴɢᴜᴀɢᴇ ʏᴏᴜ ᴡᴀɴᴛ ɪɴ ʏᴏᴜʀ ꜱᴀᴍᴘʟᴇ ᴠɪᴅᴇᴏ:</b>",
+                reply_markup=InlineKeyboardMarkup(rows),
+            )
+
+        if not is_callback:
+            try:
+                await status_msg.delete()
+            except Exception:
+                pass
+        return await _run_sample_range_task(
+            client, ui_msg, user_id, f_id, start_sec=start_sec, end_sec=end_sec, auto_middle=auto_middle, audio_idx=0
         )
-
-    if not is_callback:
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
-    return await _run_sample_range_task(
-        client, ui_msg, user_id, f_id, start_sec=start_sec, end_sec=end_sec, auto_middle=auto_middle, audio_idx=0
-    )
+    except Exception:
+        traceback.print_exc()
+        await edit_message_content(
+            status_msg,
+            "<b>⚠️ Failed while checking audio tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔄 Tʀʏ Aɢᴀɪɴ", callback_data=f"pub_sample_{f_id}"),
+                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
+                ]
+            ]),
+        )
 
 
 @Client.on_callback_query(filters.regex(r"^pub_sample_auto_(\d+)$"))
@@ -488,6 +514,11 @@ async def pub_sample_auto_cb(client: Client, query: CallbackQuery):
         )
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -511,6 +542,11 @@ async def smp_aud_select_cb(client: Client, query: CallbackQuery):
         )
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -545,6 +581,11 @@ async def pub_sample_cust_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -590,6 +631,11 @@ async def pub_ss_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -623,6 +669,11 @@ async def pub_ss_cust_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -651,24 +702,30 @@ async def pub_ss_auto_cb(client: Client, query: CallbackQuery):
 
 # ==================== 3. AUDIO & SUBTITLES EXTRACTOR ====================
 
-async def _probe_tracks_fast(client: Client, file_msg, user_id: int, file_size: int, filename: str) -> dict:
+async def _probe_tracks_fast(
+    client: Client, file_msg, user_id: int, file_size: int, filename: str, allow_full_download: bool = True
+) -> dict:
     work_dir = get_optimal_work_dir(user_id, 32 * 1024 * 1024)
     os.makedirs(work_dir, exist_ok=True)
     safe_name = re.sub(r'[\\/*?:"<>|]', "_", filename)
     probe_path = os.path.join(work_dir, safe_name)
+
+    async def _stream_header():
+        with open(probe_path, "wb") as f:
+            async for chunk in client.stream_media(file_msg, limit=10):
+                if chunk:
+                    f.write(chunk)
+
     try:
         streamed = False
         try:
-            with open(probe_path, "wb") as f:
-                async for chunk in client.stream_media(file_msg, limit=10):
-                    if chunk:
-                        f.write(chunk)
+            await asyncio.wait_for(_stream_header(), timeout=15.0)
             streamed = os.path.exists(probe_path) and os.path.getsize(probe_path) > 0
         except Exception:
             streamed = False
 
         tracks = await list_extractable_tracks(probe_path) if streamed else {"audio": [], "subtitles": []}
-        if not tracks["audio"] and not tracks["subtitles"] and file_size <= (2 * 1024 * 1024 * 1024):
+        if allow_full_download and not tracks["audio"] and not tracks["subtitles"] and safe_int(file_size, 0) <= (2 * 1024 * 1024 * 1024):
             await client.download_media(file_msg, file_name=probe_path)
             tracks = await list_extractable_tracks(probe_path)
         return tracks
@@ -744,6 +801,11 @@ async def pub_extract_menu_cb(client: Client, query: CallbackQuery):
             )
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -823,7 +885,11 @@ async def pub_extract_run_cb(client: Client, query: CallbackQuery):
             await edit_message_content(ms, "❌ <b>Failed to extract selected track(s).</b>")
     except Exception as e:
         traceback.print_exc()
-        await edit_message_content(ms, "<b>⚠️ Something went wrong while extracting tracks. Please try again!</b>")
+        await edit_message_content(
+            ms,
+            "<b>⚠️ Something went wrong while extracting tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}")]]),
+        )
     finally:
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
         ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
@@ -898,6 +964,11 @@ async def pub_wm_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -929,13 +1000,22 @@ async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
     input_path = os.path.join(work_dir, safe_name)
     txt_path = os.path.join(work_dir, f"{os.path.splitext(safe_name)[0]}_MediaInfo.txt")
 
+    async def _stream_mi_head():
+        with open(input_path, "wb") as f:
+            async for chunk in client.stream_media(file_msg, limit=10):
+                if chunk:
+                    f.write(chunk)
+
+    async def _stream_mi_tail(tail_off: int):
+        with open(input_path, "ab") as f:
+            async for chunk in client.stream_media(file_msg, offset=tail_off, limit=10):
+                if chunk:
+                    f.write(chunk)
+
     try:
         streamed_ok = False
         try:
-            with open(input_path, "wb") as f:
-                async for chunk in client.stream_media(file_msg, limit=10):
-                    if chunk:
-                        f.write(chunk)
+            await asyncio.wait_for(_stream_mi_head(), timeout=20.0)
             streamed_ok = os.path.exists(input_path) and os.path.getsize(input_path) > 0
         except Exception as st_err:
             print(f"⚠️ stream_media header probe note: {st_err}", flush=True)
@@ -952,15 +1032,16 @@ async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
                 await edit_message_content(ms, "<b>📊 ʀᴇᴀᴅɪɴɢ ꜰᴜʟʟ ꜰɪʟᴇ ꜰᴏʀ ᴍᴏᴏᴠ/ᴍᴇᴛᴀᴅᴀᴛᴀ... 📥</b>")
                 ok = await _download_with_fallback(client, file_msg, input_path, ms, "<b>📊 ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ꜰᴏʀ ᴍᴇᴅɪᴀɪɴꜰᴏ... 📥</b>", user_tier)
                 if not ok:
-                    return await edit_message_content(ms, "❌ <b>Failed to download file for MediaInfo inspection.</b>")
+                    return await edit_message_content(
+                        ms,
+                        "❌ <b>Failed to download file for MediaInfo inspection.</b>",
+                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}")]]),
+                    )
                 summary, raw_txt = await extract_mediainfo(input_path, filename, file_size)
             else:
                 try:
                     tail_offset = max(0, (file_size // (1024 * 1024)) - 10)
-                    with open(input_path, "ab") as f:
-                        async for chunk in client.stream_media(file_msg, offset=tail_offset, limit=10):
-                            if chunk:
-                                f.write(chunk)
+                    await asyncio.wait_for(_stream_mi_tail(tail_offset), timeout=20.0)
                     summary, raw_txt = await extract_mediainfo(input_path, filename, file_size)
                 except Exception as tail_err:
                     print(f"⚠️ tail stream_media note: {tail_err}", flush=True)
@@ -982,14 +1063,19 @@ async def pub_mediainfo_cb(client: Client, query: CallbackQuery):
             document=txt_path,
             caption=f"📄 <b>Complete MediaInfo Report</b>\n📁 <code>{html.escape(filename)}</code>\n\n⚡ @Nex_bots",
         )
-        try:
-            await file_msg.delete()
-        except Exception:
-            pass
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await edit_message_content(ms, "<b>⚠️ Something went wrong while reading MediaInfo. Please try again!</b>")
+        await edit_message_content(
+            ms,
+            "<b>⚠️ Something went wrong while reading MediaInfo. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔄 Tʀʏ Aɢᴀɪɴ", callback_data=f"pub_mediainfo_{f_id}"),
+                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
+                ]
+            ]),
+        )
     finally:
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
         ACTIVE_WORK_DIRS.discard(os.path.abspath(work_dir))
@@ -1083,6 +1169,11 @@ async def rate_open_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -1108,6 +1199,11 @@ async def req_feature_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -1132,6 +1228,11 @@ async def send_feedback_only_cb(client: Client, query: CallbackQuery):
         await query.answer()
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -1171,6 +1272,11 @@ async def rate_star_cb(client: Client, query: CallbackQuery):
         await query.answer(f"Rated {rating}/5 ⭐")
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -1235,6 +1341,11 @@ async def rate_skip_cb(client: Client, query: CallbackQuery):
         await query.answer("Feedback saved! ❤️")
     except Exception as e:
         traceback.print_exc()
+        await edit_message_content(
+            query.message,
+            "<b>⚠️ Failed to scan tracks. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{query.matches[0].group(2)}")]]),
+        )
         await query.answer("⚠️ Something went wrong. Please try again!", show_alert=True)
 
 
@@ -1522,7 +1633,16 @@ async def _run_sample_range_task(
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await ms.edit("<b>⚠️ Something went wrong while generating the sample. Please try again!</b>")
+        await edit_message_content(
+            ms,
+            "<b>⚠️ Something went wrong while generating the sample. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔄 Tʀʏ Aɢᴀɪɴ", callback_data=f"pub_sample_{f_id}"),
+                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
+                ]
+            ]),
+        )
     finally:
         unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
@@ -1592,7 +1712,16 @@ async def _run_screenshots_task(client: Client, reply_target: Message, user_id: 
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await ms.edit("<b>⚠️ Something went wrong while capturing screenshots. Please try again!</b>")
+        await edit_message_content(
+            ms,
+            "<b>⚠️ Something went wrong while capturing screenshots. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔄 Tʀʏ Aɢᴀɪɴ", callback_data=f"pub_ss_{f_id}"),
+                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
+                ]
+            ]),
+        )
     finally:
         unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)
@@ -1727,7 +1856,16 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
         await send_rating_prompt(client, user_id)
     except Exception as e:
         traceback.print_exc()
-        await ms.edit("<b>⚠️ Something went wrong while applying watermark. Please try again!</b>")
+        await edit_message_content(
+            ms,
+            "<b>⚠️ Something went wrong while applying watermark. Please try again!</b>",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔄 Tʀʏ Aɢᴀɪɴ", callback_data=f"pub_wm_{f_id}"),
+                    InlineKeyboardButton("⬅️ Bᴀᴄᴋ", callback_data=f"back_to_file:{f_id}"),
+                ]
+            ]),
+        )
     finally:
         unregister_stream_token(stream_token)
         ACTIVE_USER_TASKS[user_id] = max(0, ACTIVE_USER_TASKS.get(user_id, 1) - 1)

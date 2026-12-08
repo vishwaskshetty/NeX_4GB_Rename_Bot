@@ -145,7 +145,7 @@ async def stream_media_range_handler(request: web.Request):
     try:
         sessions = await asyncio.wait_for(MediaSessionPool.get_pool(client, dc_id, pool_size=4), timeout=10.0)
     except Exception:
-        sessions = [await get_media_session(client, dc_id)]
+        sessions = [await asyncio.wait_for(get_media_session(client, dc_id), timeout=10.0)]
 
     resp = web.StreamResponse(status=status_code, headers=headers)
     await resp.prepare(request)
