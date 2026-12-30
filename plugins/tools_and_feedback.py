@@ -441,7 +441,7 @@ async def _prepare_sample_with_audio_picker(
         audio_tracks = []
         token = register_stream_token(client, file_msg, file_size)
         try:
-            tracks = await asyncio.wait_for(list_extractable_tracks(get_stream_url(token)), timeout=16.0)
+            tracks = await asyncio.wait_for(list_extractable_tracks(get_stream_url(token)), timeout=12.0)
             audio_tracks = tracks.get("audio", [])
         except Exception:
             audio_tracks = []
@@ -452,7 +452,7 @@ async def _prepare_sample_with_audio_picker(
             try:
                 tracks = await asyncio.wait_for(
                     _probe_tracks_fast(client, file_msg, user_id, file_size, filename, allow_full_download=False),
-                    timeout=18.0,
+                    timeout=14.0,
                 )
                 audio_tracks = tracks.get("audio", [])
             except Exception:
@@ -480,13 +480,16 @@ async def _prepare_sample_with_audio_picker(
                 reply_markup=InlineKeyboardMarkup(rows),
             )
 
-        if not is_callback:
-            try:
-                await status_msg.delete()
-            except Exception:
-                pass
         return await _run_sample_range_task(
-            client, ui_msg, user_id, f_id, start_sec=start_sec, end_sec=end_sec, auto_middle=auto_middle, audio_idx=0
+            client,
+            ui_msg,
+            user_id,
+            f_id,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            auto_middle=auto_middle,
+            audio_idx=0,
+            existing_msg=status_msg,
         )
     except Exception:
         traceback.print_exc()
@@ -539,6 +542,7 @@ async def smp_aud_select_cb(client: Client, query: CallbackQuery):
             end_sec=ctx.get("end_sec"),
             auto_middle=bool(ctx.get("auto_middle", False)),
             audio_idx=a_idx,
+            existing_msg=query.message,
         )
     except Exception as e:
         traceback.print_exc()
@@ -1502,18 +1506,24 @@ async def _run_sample_range_task(
     end_sec: Optional[float],
     auto_middle: bool = False,
     audio_idx: int = 0,
+    existing_msg: Optional[Message] = None,
 ):
     file_msg = await _resolve_file_msg(client, reply_target.chat.id, user_id, f_id)
     if not file_msg:
+        if existing_msg:
+            return await edit_message_content(existing_msg, "❌ <b>Media message not found. Please resend the file.</b>")
         return await reply_target.reply_text("❌ <b>Media message not found. Please resend the file.</b>")
 
     media = file_msg.document or file_msg.video
     filename = getattr(media, "file_name", None) or "video.mkv"
-    file_size = getattr(media, "file_size", 0) or 0
+    file_size = safe_int(getattr(media, "file_size", 0), 0)
     user_tier = (await db.get_premium_info(user_id)).get("tier", 0)
 
     ACTIVE_USER_TASKS[user_id] = ACTIVE_USER_TASKS.get(user_id, 0) + 1
-    ms = await reply_target.reply_text("<b>🎬 ꜱᴛʀᴇᴀᴍɪɴɢ ꜰᴏʀ ɪɴꜱᴛᴀɴᴛ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ ꜱᴀᴍᴘʟᴇ... ⚡</b>")
+    if existing_msg:
+        ms = (await edit_message_content(existing_msg, "<b>🎬 ꜱᴛʀᴇᴀᴍɪɴɢ ꜰᴏʀ ɪɴꜱᴛᴀɴᴛ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ ꜱᴀᴍᴘʟᴇ... ⚡</b>")) or existing_msg
+    else:
+        ms = await reply_target.reply_text("<b>🎬 ꜱᴛʀᴇᴀᴍɪɴɢ ꜰᴏʀ ɪɴꜱᴛᴀɴᴛ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ ꜱᴀᴍᴘʟᴇ... ⚡</b>")
     work_dir = get_optimal_work_dir(user_id, 32 * 1024 * 1024)
     os.makedirs(work_dir, exist_ok=True)
     ACTIVE_WORK_DIRS.add(os.path.abspath(work_dir))

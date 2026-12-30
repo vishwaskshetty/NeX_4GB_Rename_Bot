@@ -47,8 +47,8 @@ def _wrap_nice(cmd: List[str]) -> List[str]:
     return cmd
 
 
-async def _run_ffprobe_json(cmd: List[str], timeout: float = 15.0) -> Optional[dict]:
-    """Runs ffprobe with a strict timeout and kills the subprocess on timeout."""
+async def _run_ffprobe_json(cmd: List[str], timeout: float = 12.0) -> Optional[dict]:
+    """Runs ffprobe with a strict 12s timeout, kills on timeout, and logs stderr on failure."""
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -56,12 +56,19 @@ async def _run_ffprobe_json(cmd: List[str], timeout: float = 15.0) -> Optional[d
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        err_txt = stderr.decode("utf-8", errors="ignore").strip() if stderr else ""
+        if proc.returncode != 0:
+            print(f"⚠️ ffprobe non-zero exit ({proc.returncode}): {err_txt[:400]}", flush=True)
+            if not stdout:
+                return None
         if not stdout:
+            if err_txt:
+                print(f"⚠️ ffprobe empty stdout: {err_txt[:400]}", flush=True)
             return None
         return json.loads(stdout.decode("utf-8", errors="ignore"))
     except asyncio.TimeoutError:
-        logger.warning(f"ffprobe timed out after {timeout}s")
+        print(f"⚠️ ffprobe timed out after {timeout}s: {' '.join(cmd[:6])}", flush=True)
         if proc and proc.returncode is None:
             try:
                 proc.kill()
@@ -70,7 +77,7 @@ async def _run_ffprobe_json(cmd: List[str], timeout: float = 15.0) -> Optional[d
                 pass
         return None
     except Exception as e:
-        logger.warning(f"ffprobe error: {e}")
+        print(f"⚠️ ffprobe exception: {e}", flush=True)
         if proc and proc.returncode is None:
             try:
                 proc.kill()
@@ -80,8 +87,8 @@ async def _run_ffprobe_json(cmd: List[str], timeout: float = 15.0) -> Optional[d
         return None
 
 
-async def _run_subprocess_text(cmd: List[str], timeout: float = 15.0) -> str:
-    """Runs a probe subprocess with a strict timeout and kills on timeout."""
+async def _run_subprocess_text(cmd: List[str], timeout: float = 12.0) -> str:
+    """Runs a probe subprocess with a strict 12s timeout, kills on timeout, and logs stderr."""
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -89,10 +96,13 @@ async def _run_subprocess_text(cmd: List[str], timeout: float = 15.0) -> str:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        err_txt = stderr.decode("utf-8", errors="ignore").strip() if stderr else ""
+        if proc.returncode != 0 and err_txt:
+            print(f"⚠️ probe non-zero exit ({proc.returncode}): {err_txt[:400]}", flush=True)
         return stdout.decode("utf-8", errors="ignore") if stdout else ""
     except asyncio.TimeoutError:
-        logger.warning(f"subprocess probe timed out after {timeout}s")
+        print(f"⚠️ probe timed out after {timeout}s: {' '.join(cmd[:4])}", flush=True)
         if proc and proc.returncode is None:
             try:
                 proc.kill()
@@ -101,7 +111,7 @@ async def _run_subprocess_text(cmd: List[str], timeout: float = 15.0) -> str:
                 pass
         return ""
     except Exception as e:
-        logger.warning(f"subprocess probe error: {e}")
+        print(f"⚠️ probe exception: {e}", flush=True)
         if proc and proc.returncode is None:
             try:
                 proc.kill()

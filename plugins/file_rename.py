@@ -264,12 +264,16 @@ async def rename_start(client, message):
                 cached_dur = d
                 break
 
+    file_unique_id = getattr(media_obj, "file_unique_id", None) if (media_obj := (message.document or message.video or message.audio)) else None
     USER_FILE_CONTEXT[user_id] = {
         "file_msg_id": message.id,
+        "source_msg_id": message.id,
         "chat_id": message.chat.id,
         "filename": filename,
+        "file_name": filename,
         "file_size": file_size,
         "file_id": file_id,
+        "file_unique_id": file_unique_id,
         "is_video": is_video,
         "file_extension": file_extension,
         "mime_type": mime_type,
