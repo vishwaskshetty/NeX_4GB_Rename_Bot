@@ -147,7 +147,7 @@ class Bot(Client):
             api_id=Config.API_ID,
             api_hash=Config.API_HASH,
             bot_token=Config.BOT_TOKEN,
-            workers=16,
+            workers=32,
             max_concurrent_transmissions=16,
             plugins={"root": "plugins"},
             sleep_threshold=60,

@@ -28,7 +28,6 @@ from helper.utils import (
     send_notice_and_schedule_delete,
     safe_int,
     safe_float,
-    prepare_crisp_thumbnail,
 )
 from helper.fast_transfer import fast_download, _cleanup_memory
 from helper.ffmpeg_utils import (
@@ -251,24 +250,6 @@ def _pick_random_ss_timestamps(user_id: int, file_msg, dur: int, count: int = 5)
         used = used[-50:]
     USED_SS_TIMESTAMPS[key] = used
     return chosen_list
-
-
-async def _prepare_user_thumb(client: Client, user_id: int, work_dir: str) -> Optional[str]:
-    try:
-        settings = await db.get_user_settings(user_id)
-        if not settings.get("thumb_enabled", True):
-            return None
-        thumb_id = settings.get("thumbnail")
-        if not thumb_id:
-            return None
-        raw_path = os.path.join(work_dir, "raw_thumb.jpg")
-        dl = await client.download_media(thumb_id, file_name=raw_path)
-        if dl and os.path.exists(dl) and os.path.getsize(dl) > 0:
-            crisp_path = os.path.join(work_dir, "thumb.jpg")
-            return prepare_crisp_thumbnail(dl, crisp_path)
-    except Exception:
-        pass
-    return None
 
 
 async def _download_with_fallback(client, file_msg, dest_path, status_msg, tag: str, user_tier: int):
@@ -1610,7 +1591,6 @@ async def _run_sample_range_task(
 
         await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴏʀɪɢɪɴᴀʟ-ǫᴜᴀʟɪᴛʏ sᴀᴍᴘʟᴇ...</b>")
         s_dur, s_w, s_h = await get_video_duration_and_dims(sample_path)
-        thumb_path = await _prepare_user_thumb(client, user_id, work_dir)
         send_kwargs = {
             "chat_id": user_id,
             "video": sample_path,
@@ -1626,8 +1606,6 @@ async def _run_sample_range_task(
             "progress": progress_for_pyrogram,
             "progress_args": ("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ sᴀᴍᴘʟᴇ...</b>", ms, time.time(), client, user_tier),
         }
-        if thumb_path:
-            send_kwargs["thumb"] = thumb_path
         sent_sample = await client.send_video(**send_kwargs)
         try:
             await ms.delete()
@@ -1835,7 +1813,6 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
 
         await ms.edit("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>")
         s_dur, s_w, s_h = await get_video_duration_and_dims(out_path)
-        thumb_path = await _prepare_user_thumb(client, user_id, work_dir)
         wm_send_kwargs = {
             "chat_id": user_id,
             "video": out_path,
@@ -1851,8 +1828,6 @@ async def _run_clip_watermark_task(client: Client, reply_target: Message, user_i
             "progress": progress_for_pyrogram,
             "progress_args": ("<b>🚀 ᴜᴘʟᴏᴀᴅɪɴɢ ᴡᴀᴛᴇʀᴍᴀʀᴋᴇᴅ ᴄʟɪᴘ...</b>", ms, time.time(), client, user_tier),
         }
-        if thumb_path:
-            wm_send_kwargs["thumb"] = thumb_path
         sent_wm = await client.send_video(**wm_send_kwargs)
         try:
             await ms.delete()

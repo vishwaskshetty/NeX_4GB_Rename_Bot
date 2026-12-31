@@ -117,7 +117,7 @@ def format_user_time(dt_or_ts, tz_name: str = "Asia/Kolkata") -> str:
 
 # ==================== FAST IN-MEMORY TTL CACHE (< 100ms UI RESPONSE) ====================
 _CACHE = {}
-_CACHE_TTL = 30.0  # 30 seconds TTL
+_CACHE_TTL = 60.0  # 60 seconds TTL
 
 def _cache_get(key: str):
     item = _CACHE.get(key)
@@ -919,19 +919,25 @@ class Database:
 
     async def ban_user(self, user_id: int):
         await self.cfg.update_one({'_id': 'bot_settings'}, {'$addToSet': {'banned_users': int(user_id)}}, upsert=True)
+        _cache_invalidate("banned_users")
 
     async def unban_user(self, user_id: int):
         await self.cfg.update_one({'_id': 'bot_settings'}, {'$pull': {'banned_users': int(user_id)}}, upsert=True)
+        _cache_invalidate("banned_users")
 
     async def get_banned_users(self) -> list:
+        cached = _cache_get("banned_users")
+        if cached is not None:
+            return cached
         cfg = await self.cfg.find_one({'_id': 'bot_settings'})
-        return cfg.get('banned_users', []) if cfg else []
+        banned = cfg.get('banned_users', []) if cfg else []
+        _cache_set("banned_users", banned, ttl=60.0)
+        return banned
 
     async def is_banned(self, user_id: int) -> bool:
         if int(user_id) in Config.ADMIN:
             return False
-        cfg = await self.cfg.find_one({'_id': 'bot_settings'})
-        banned = cfg.get('banned_users', []) if cfg else []
+        banned = await self.get_banned_users()
         return int(user_id) in banned
 
     # Global Default Metadata Tag
@@ -1099,19 +1105,24 @@ class Database:
 
     # ==================== DYNAMIC FORCE-SUB ====================
     async def get_fsub_settings(self) -> dict:
+        cached = _cache_get("fsub_settings")
+        if cached is not None:
+            return cached
         cfg = await self.cfg.find_one({'_id': 'bot_settings'})
         if cfg and 'fsub_channel' in cfg:
-            return {
+            res = {
                 "channel": cfg.get('fsub_channel'),
                 "mode": cfg.get('fsub_mode', 'normal'),
                 "enabled": bool(cfg.get('fsub_enabled', True))
             }
-        # Fallback to Config.FORCE_SUB
-        return {
-            "channel": Config.FORCE_SUB,
-            "mode": "normal",
-            "enabled": bool(Config.FORCE_SUB)
-        }
+        else:
+            res = {
+                "channel": Config.FORCE_SUB,
+                "mode": "normal",
+                "enabled": bool(Config.FORCE_SUB)
+            }
+        _cache_set("fsub_settings", res, ttl=60.0)
+        return res
 
     async def set_fsub_settings(self, channel, mode: str = "normal", enabled: bool = True):
         await self.cfg.update_one(
@@ -1123,6 +1134,7 @@ class Database:
             }},
             upsert=True
         )
+        _cache_invalidate("fsub_settings", "bot_settings")
 
     async def add_fsub_request(self, chat_id: int, user_id: int):
         await self.cfg.update_one(
@@ -1590,9 +1602,11 @@ class Database:
 
     async def set_fsub_channel(self, channel):
         Config.FORCE_SUB = channel
+        _cache_invalidate("fsub_settings")
         return await self.update_bot_settings(force_sub=channel)
 
     async def set_fsub_enabled(self, status: bool):
+        _cache_invalidate("fsub_settings")
         return await self.update_bot_settings(force_sub_enabled=bool(status))
 
     # ==================== DISTRIBUTED INSTANCE LOCK (ANTI-DUPLICATE) ====================

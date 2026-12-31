@@ -274,19 +274,27 @@ def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Option
         out_path = out_path or raw_image_path
 
         with Image.open(raw_image_path) as img:
-            img = ImageOps.exif_transpose(img).convert("RGB")
+            img = ImageOps.exif_transpose(img)
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (0, 0, 0))
+                bg.paste(rgba, mask=rgba.split()[3])
+                img = bg
+            elif img.mode != "RGB":
+                img = img.convert("RGB")
+
             orig_w, orig_h = img.size
 
-            # Compute aspect-ratio preserved dimensions (max edge 320)
+            # Resize aspect-preserved so longest side is exact 320px using LANCZOS
             max_edge = 320
-            if orig_w > max_edge or orig_h > max_edge:
+            if max(orig_w, orig_h) != max_edge:
                 if orig_w >= orig_h:
                     new_w = max_edge
                     new_h = max(1, int(round((orig_h * max_edge) / orig_w)))
                 else:
                     new_h = max_edge
                     new_w = max(1, int(round((orig_w * max_edge) / orig_h)))
-                
+
                 try:
                     resample_method = Image.Resampling.LANCZOS
                 except AttributeError:
@@ -300,9 +308,9 @@ def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Option
             except Exception:
                 pass
 
-            # Progressive quality fallback ensuring file stays < 195KB with 4:4:4 zero chroma blur
-            for q in [95, 92, 88, 85]:
-                img.save(out_path, format="JPEG", quality=q, optimize=True, subsampling=0)
+            # Baseline JPEG (4:4:4 subsampling=0) stepping quality down by 5 until <= 195KB
+            for q in [95, 90, 85, 80, 75, 70]:
+                img.save(out_path, format="JPEG", quality=q, progressive=False, optimize=True, subsampling=0)
                 if os.path.exists(out_path) and os.path.getsize(out_path) <= 195 * 1024:
                     break
 

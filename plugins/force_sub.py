@@ -16,7 +16,7 @@ USER_FLOOD_TRACK = {}
 PENDING_DEEP_LINK = {}
 PENDING_FILE_MSG = {}
 _FSUB_CACHE = {}  # (user_id, channel) -> (bool, expires_at)
-_FSUB_CACHE_TTL = 300.0  # 5 minutes for subscribed users
+_FSUB_CACHE_TTL = 120.0  # 120 seconds for subscribed users
 _FSUB_FAIL_TTL = 10.0   # 10 seconds for non-subscribed so retry is fast
 
 
@@ -105,6 +105,8 @@ async def get_invite_link(client: Client, channel=None, creates_join_request: bo
 async def join_req_listener(client: Client, request: ChatJoinRequest):
     try:
         await db.add_fsub_request(request.chat.id, request.from_user.id)
+        for k in [k for k in list(_FSUB_CACHE.keys()) if k[0] == int(request.from_user.id)]:
+            _FSUB_CACHE.pop(k, None)
     except Exception as e:
         print(f"Error saving chat join request: {e}")
 

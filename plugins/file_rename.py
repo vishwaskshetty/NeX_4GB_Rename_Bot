@@ -1975,7 +1975,7 @@ async def execute_rename_pipeline(
                         t_path = await client.download_media(target_file_id, file_name=raw_thumb_dest)
                         if t_path and os.path.exists(t_path) and os.path.getsize(t_path) > 0:
                             crisp_dest = os.path.join(work_dir, "thumb.jpg")
-                            return prepare_crisp_thumbnail(t_path, crisp_dest)
+                            return await asyncio.to_thread(prepare_crisp_thumbnail, t_path, crisp_dest)
                     except Exception as e:
                         print(f"Thumbnail processing error: {e}")
                 return None
