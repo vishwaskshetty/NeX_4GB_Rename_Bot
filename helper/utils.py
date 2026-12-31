@@ -338,8 +338,8 @@ async def progress_for_pyrogram(current, total, ud_type, message, start, client=
     percentage = (current * 100 / total) if (total and total > 0) else 0
     pct_diff = abs(percentage - last_pct)
 
-    # Strictly throttle UI progress edits to once every 5.0 seconds or upon completion
-    if ((now - last_update >= 5.0) or (current == total)):
+    # Strictly throttle UI progress edits to once every 4.0 seconds or upon completion
+    if ((now - last_update >= 4.0) or (current == total)):
         PROGRESS_TIMESTAMPS[key] = now
         PROGRESS_PERCENTAGES[key] = percentage
 

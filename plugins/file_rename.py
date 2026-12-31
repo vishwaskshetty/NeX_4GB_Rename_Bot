@@ -2043,7 +2043,7 @@ async def execute_rename_pipeline(
                 try:
                     turbo_header = "⚡ <b>ᴢᴇʀᴏ-ᴅɪꜱᴋ ᴛᴜʀʙᴏ ꜱᴛʀᴇᴀᴍɪɴɢ... 🚀</b>"
                     await ms.edit(
-                        f"{turbo_header}\n\n<i>Direct 24-Worker Dual-Client RAM Pipe active (40-80+ MB/s)...</i>",
+                        f"{turbo_header}\n\n<i>Direct 10-Worker Dual-Client RAM Pipe active (512KB aligned)...</i>",
                         reply_markup=cancel_btn
                     )
                     upload_start = time.time()

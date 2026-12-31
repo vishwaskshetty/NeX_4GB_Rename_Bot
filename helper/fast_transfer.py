@@ -57,13 +57,13 @@ DL_POOL_SIZE = 10                    # 10 parallel TCP download sockets
 DL_POOL_SIZE_PREM = 10               # 10 parallel TCP sockets on app_4gb
 DL_POOL_SIZE_BOT = 8                 # 8 parallel TCP sockets on bot client
 UL_POOL_SIZE = 10                    # 10 parallel TCP upload sockets
-DL_WORKERS = 12                      # 12 parallel async download workers
+DL_WORKERS = 10                      # 10 parallel async download workers
 UL_WORKERS = 10                      # 10 parallel async upload workers
-QUEUE_SIZE = 32                      # 32 * 1MB = 32MB RAM ring buffer per active task
+QUEUE_SIZE = 32                      # 32 * 512KB = 16MB RAM ring buffer per active task
 BUFFER_SIZE = 32 * 1024 * 1024       # 32MB RAM write/read buffer
-CONCURRENT_WORKERS_PREM = 12         # 12 concurrent MTProto worker coroutines
-CONCURRENT_WORKERS_FREE = 12         # 12 concurrent MTProto worker coroutines
-CONCURRENT_WORKERS = 12              # 12 concurrent MTProto worker coroutines
+CONCURRENT_WORKERS_PREM = 10         # 10 concurrent MTProto worker coroutines
+CONCURRENT_WORKERS_FREE = 10         # 10 concurrent MTProto worker coroutines
+CONCURRENT_WORKERS = 10              # 10 concurrent MTProto worker coroutines
 
 # Activity timestamp to detect idle TCP sockets and trigger auto-reset (> 120s)
 _LAST_POOL_ACTIVITY: float = time.time()
@@ -826,7 +826,9 @@ async def zero_disk_turbo_pipe(
     except Exception:
         pass
 
-    total_parts = math.ceil(file_size / CHUNK_SIZE)
+    # Exact 512 KB (524288 bytes) chunk alignment for both upload.GetFile and upload.SaveBigFilePart
+    PIPE_PART_SIZE = UPLOAD_PART_SIZE
+    total_parts = math.ceil(file_size / PIPE_PART_SIZE)
     is_big = file_size > 10 * 1024 * 1024
     new_file_id = uploader.rnd_id() if hasattr(uploader, "rnd_id") else int.from_bytes(os.urandom(8), "little", signed=True)
 
@@ -937,7 +939,7 @@ async def zero_disk_turbo_pipe(
     if not up_sessions:
         up_sessions = [await get_media_session(uploader, main_dc)]
 
-    # 4. In-Memory Sliding RAM Queue (QUEUE_SIZE = 64 parts of 512KB = 32MB dedicated RAM ring buffer for 2x multitasking on 4GB VM)
+    # 4. In-Memory Sliding RAM Queue (32 * 512KB = 16MB ring buffer) with cancel_event deadlock shield
     pipe_queue = asyncio.Queue(maxsize=QUEUE_SIZE)
     part_indices = asyncio.Queue()
     for idx in range(total_parts):
@@ -945,9 +947,21 @@ async def zero_disk_turbo_pipe(
 
     uploaded_bytes = 0
     error_holder = []
+    cancel_event = asyncio.Event()
     lock = asyncio.Lock()
-    md5_hash = hashlib.md5() if not is_big else None
+    small_chunks = {} if not is_big else None
     last_progress_time = 0.0
+
+    def _abort_pipe(exc: Exception):
+        if not error_holder:
+            error_holder.append(exc)
+        cancel_event.set()
+        while not pipe_queue.empty():
+            try:
+                pipe_queue.get_nowait()
+                pipe_queue.task_done()
+            except Exception:
+                break
 
     async def _safe_progress(curr, tot):
         if not progress:
@@ -957,187 +971,222 @@ async def zero_disk_turbo_pipe(
                 await progress(curr, tot, *progress_args)
             else:
                 progress(curr, tot, *progress_args)
+        except StopTransmission as st_err:
+            _abort_pipe(st_err)
         except Exception:
             pass
 
-    # 24 concurrent download worker coroutines across pooled media sessions
-    num_down_workers = min(DL_WORKERS, total_parts)
+    # 8-10 concurrent download worker coroutines across pooled media sessions
+    num_down_workers = min(10, total_parts)
     async def download_worker(wid: int):
         global _LAST_POOL_ACTIVITY
-        while True:
-            if error_holder:
-                break
+        migrated_dl_sessions = {}
+        while not cancel_event.is_set():
             try:
                 part_idx = part_indices.get_nowait()
             except asyncio.QueueEmpty:
                 break
 
-            offset = part_idx * CHUNK_SIZE
-            chunk_data = None
-            for attempt in range(6):
-                if error_holder:
-                    break
-                session, acc_client, loc, tag = down_streams[(attempt + wid) % len(down_streams)]
-                rpc = raw.functions.upload.GetFile(
-                    location=loc,
-                    offset=offset,
-                    limit=CHUNK_SIZE
-                )
-                try:
-                    res = await asyncio.wait_for(
-                        session.invoke(rpc, sleep_threshold=getattr(acc_client, "sleep_threshold", 60)),
-                        timeout=25.0
+            try:
+                offset = part_idx * PIPE_PART_SIZE
+                chunk_data = None
+                for attempt in range(6):
+                    if cancel_event.is_set():
+                        break
+                    session, acc_client, loc, tag = down_streams[(attempt + wid) % len(down_streams)]
+                    if (id(acc_client), dc_id) in migrated_dl_sessions:
+                        session = migrated_dl_sessions[(id(acc_client), dc_id)]
+                    rpc = raw.functions.upload.GetFile(
+                        location=loc,
+                        offset=offset,
+                        limit=PIPE_PART_SIZE
                     )
-                    chunk_data = getattr(res, "bytes", b"")
-                    _LAST_POOL_ACTIVITY = time.time()
-                    break
-                except StopTransmission:
-                    error_holder.append(StopTransmission("Download Cancelled"))
-                    break
-                except Exception as ex:
-                    err_name = type(ex).__name__
-                    if "FileReference" in err_name or "file_reference" in str(ex).lower():
-                        if staged_chat_id and staged_msg_id:
-                            try:
-                                refreshed = await acc_client.get_messages(staged_chat_id, staged_msg_id)
-                                if refreshed and not getattr(refreshed, "empty", False):
-                                    ref_obj = (
-                                        getattr(refreshed, "document", None) or
-                                        getattr(refreshed, "video", None) or
-                                        getattr(refreshed, "audio", None) or
-                                        getattr(refreshed, "photo", None)
+                    try:
+                        res = await asyncio.wait_for(
+                            session.invoke(rpc, sleep_threshold=getattr(acc_client, "sleep_threshold", 60)),
+                            timeout=25.0
+                        )
+                        chunk_data = getattr(res, "bytes", b"")
+                        _LAST_POOL_ACTIVITY = time.time()
+                        break
+                    except StopTransmission:
+                        _abort_pipe(StopTransmission("Download Cancelled"))
+                        break
+                    except Exception as ex:
+                        err_name = type(ex).__name__
+                        err_str = str(ex)
+                        if "FileMigrate" in err_name or "FILE_MIGRATE" in err_str.upper():
+                            new_dc = getattr(ex, "value", None)
+                            if not new_dc:
+                                import re as _re
+                                m_dc = _re.search(r"(\d+)", err_str)
+                                new_dc = int(m_dc.group(1)) if m_dc else None
+                            if new_dc:
+                                try:
+                                    migrated_dl_sessions[(id(acc_client), dc_id)] = await asyncio.wait_for(
+                                        get_media_session(acc_client, int(new_dc)), timeout=15.0
                                     )
-                                    if ref_obj and hasattr(ref_obj, "file_id"):
-                                        ref_decoded = FileId.decode(ref_obj.file_id)
-                                        loc.file_reference = ref_decoded.file_reference
-                                        rpc.location.file_reference = ref_decoded.file_reference
-                            except Exception:
-                                pass
-                    if "FloodWait" in err_name:
-                        wait_s = getattr(ex, "value", 5) or 5
-                        await asyncio.sleep(min(wait_s, 30))
-                    elif attempt == 5:
-                        log.warning(f"zero_disk_turbo_pipe {tag} download worker {wid} part {part_idx} failed: {ex}")
-                        error_holder.append(ex)
-                    else:
-                        await asyncio.sleep(0.5 * (attempt + 1))
+                                    continue
+                                except Exception:
+                                    pass
+                        if "FileReference" in err_name or "file_reference" in err_str.lower():
+                            if staged_chat_id and staged_msg_id:
+                                try:
+                                    refreshed = await acc_client.get_messages(staged_chat_id, staged_msg_id)
+                                    if refreshed and not getattr(refreshed, "empty", False):
+                                        ref_obj = (
+                                            getattr(refreshed, "document", None) or
+                                            getattr(refreshed, "video", None) or
+                                            getattr(refreshed, "audio", None) or
+                                            getattr(refreshed, "photo", None)
+                                        )
+                                        if ref_obj and hasattr(ref_obj, "file_id"):
+                                            ref_decoded = FileId.decode(ref_obj.file_id)
+                                            loc.file_reference = ref_decoded.file_reference
+                                            rpc.location.file_reference = ref_decoded.file_reference
+                                except Exception:
+                                    pass
+                        if "FloodWait" in err_name:
+                            wait_s = getattr(ex, "value", 5) or 5
+                            await asyncio.sleep(min(wait_s, 30))
+                        elif attempt == 5:
+                            log.warning(f"zero_disk_turbo_pipe {tag} download worker {wid} part {part_idx} failed: {ex}")
+                            _abort_pipe(ex)
+                        else:
+                            await asyncio.sleep(0.5 * (attempt + 1))
 
-            if not chunk_data or error_holder:
-                part_indices.task_done()
-                break
+                if cancel_event.is_set():
+                    break
+                if not chunk_data:
+                    _abort_pipe(RuntimeError(f"Empty chunk returned for part {part_idx}"))
+                    break
 
-            if not is_big and md5_hash:
-                md5_hash.update(chunk_data)
+                if small_chunks is not None:
+                    small_chunks[part_idx] = chunk_data
 
-            await pipe_queue.put((part_idx, chunk_data))
-            part_indices.task_done()
+                while not cancel_event.is_set():
+                    try:
+                        await asyncio.wait_for(pipe_queue.put((part_idx, chunk_data)), timeout=1.0)
+                        break
+                    except asyncio.TimeoutError:
+                        continue
+            finally:
+                try:
+                    part_indices.task_done()
+                except ValueError:
+                    pass
 
-    # 24 concurrent upload worker coroutines across upload media sessions
-    num_up_workers = min(UL_WORKERS, total_parts)
+    # 8-10 concurrent upload worker coroutines across upload media sessions
+    num_up_workers = min(10, total_parts)
     async def upload_worker(wid: int):
         nonlocal uploaded_bytes, last_progress_time
         global _LAST_POOL_ACTIVITY
-        while True:
-            if error_holder:
-                break
+        migrated_ul_sessions = {}
+        while not cancel_event.is_set():
             try:
                 item = await asyncio.wait_for(pipe_queue.get(), timeout=1.0)
             except asyncio.TimeoutError:
-                if error_holder:
-                    break
                 continue
             except asyncio.QueueEmpty:
                 break
 
-            if item is None:
-                pipe_queue.task_done()
-                break
-
-            part_idx, chunk = item
-            if is_big:
-                rpc = raw.functions.upload.SaveBigFilePart(
-                    file_id=new_file_id,
-                    file_part=part_idx,
-                    file_total_parts=total_parts,
-                    bytes=chunk
-                )
-            else:
-                rpc = raw.functions.upload.SaveFilePart(
-                    file_id=new_file_id,
-                    file_part=part_idx,
-                    bytes=chunk
-                )
-
-            success = False
-            for attempt in range(6):
-                if error_holder:
+            try:
+                if item is None or cancel_event.is_set():
                     break
-                session = up_sessions[(attempt + wid) % len(up_sessions)]
-                try:
-                    await asyncio.wait_for(
-                        session.invoke(rpc, sleep_threshold=getattr(uploader, "sleep_threshold", 60)),
-                        timeout=25.0
+
+                part_idx, chunk = item
+                if is_big:
+                    rpc = raw.functions.upload.SaveBigFilePart(
+                        file_id=new_file_id,
+                        file_part=part_idx,
+                        file_total_parts=total_parts,
+                        bytes=chunk
                     )
-                    _LAST_POOL_ACTIVITY = time.time()
-                    success = True
+                else:
+                    rpc = raw.functions.upload.SaveFilePart(
+                        file_id=new_file_id,
+                        file_part=part_idx,
+                        bytes=chunk
+                    )
+
+                success = False
+                for attempt in range(6):
+                    if cancel_event.is_set():
+                        break
+                    session = migrated_ul_sessions.get(main_dc) or up_sessions[(attempt + wid) % len(up_sessions)]
+                    try:
+                        await asyncio.wait_for(
+                            session.invoke(rpc, sleep_threshold=getattr(uploader, "sleep_threshold", 60)),
+                            timeout=25.0
+                        )
+                        _LAST_POOL_ACTIVITY = time.time()
+                        success = True
+                        break
+                    except StopTransmission:
+                        _abort_pipe(StopTransmission("Upload Cancelled"))
+                        break
+                    except Exception as ex:
+                        err_name = type(ex).__name__
+                        err_str = str(ex)
+                        if "FileMigrate" in err_name or "FILE_MIGRATE" in err_str.upper():
+                            new_dc = getattr(ex, "value", None)
+                            if new_dc:
+                                try:
+                                    migrated_ul_sessions[main_dc] = await asyncio.wait_for(
+                                        get_media_session(uploader, int(new_dc)), timeout=15.0
+                                    )
+                                    continue
+                                except Exception:
+                                    pass
+                        if "FloodWait" in err_name:
+                            wait_s = getattr(ex, "value", 5) or 5
+                            await asyncio.sleep(min(wait_s, 30))
+                        elif attempt == 5:
+                            log.warning(f"zero_disk_turbo_pipe upload worker {wid} part {part_idx} failed: {ex}")
+                            _abort_pipe(ex)
+                        else:
+                            await asyncio.sleep(0.5 * (attempt + 1))
+
+                if not success or cancel_event.is_set():
                     break
-                except StopTransmission:
-                    error_holder.append(StopTransmission("Upload Cancelled"))
-                    break
-                except Exception as ex:
-                    err_name = type(ex).__name__
-                    if "FloodWait" in err_name:
-                        wait_s = getattr(ex, "value", 5) or 5
-                        await asyncio.sleep(min(wait_s, 30))
-                    elif attempt == 5:
-                        log.warning(f"zero_disk_turbo_pipe upload worker {wid} part {part_idx} failed: {ex}")
-                        error_holder.append(ex)
-                    else:
-                        await asyncio.sleep(0.5 * (attempt + 1))
 
-            if not success or error_holder:
-                pipe_queue.task_done()
-                break
+                async with lock:
+                    uploaded_bytes += len(chunk)
+                    current_up = uploaded_bytes
 
-            async with lock:
-                uploaded_bytes += len(chunk)
-                current_up = uploaded_bytes
-
-            now = time.time()
-            if now - last_progress_time >= 5.0 or current_up >= file_size:
-                last_progress_time = now
-                asyncio.create_task(_safe_progress(min(current_up, file_size), file_size))
-
-            pipe_queue.task_done()
+                now = time.time()
+                if now - last_progress_time >= 4.0 or current_up >= file_size:
+                    last_progress_time = now
+                    asyncio.create_task(_safe_progress(min(current_up, file_size), file_size))
+            finally:
+                try:
+                    pipe_queue.task_done()
+                except ValueError:
+                    pass
 
     down_tasks = [asyncio.create_task(download_worker(i)) for i in range(num_down_workers)]
     up_tasks = [asyncio.create_task(upload_worker(i)) for i in range(num_up_workers)]
 
     async def feeder():
-        while not error_holder:
-            if part_indices.empty():
-                try:
-                    await asyncio.wait_for(part_indices.join(), timeout=0.5)
-                    break
-                except asyncio.TimeoutError:
-                    continue
-            await asyncio.sleep(0.1)
-        for _ in range(num_up_workers + 10):
+        await asyncio.gather(*down_tasks, return_exceptions=True)
+        for _ in range(num_up_workers + 4):
+            if cancel_event.is_set():
+                break
             try:
-                await pipe_queue.put(None)
+                await asyncio.wait_for(pipe_queue.put(None), timeout=1.0)
             except Exception:
-                pass
+                break
 
     feeder_task = asyncio.create_task(feeder())
-    # Disable GC during hot transfer loop to prevent GC pause interruptions on 0.1 vCPU
+    # Disable GC during hot transfer loop to prevent GC pause interruptions
     gc.disable()
     logging.getLogger("pyrogram").setLevel(logging.WARNING)
     try:
-        await asyncio.gather(*down_tasks, feeder_task, *up_tasks)
+        await asyncio.gather(feeder_task, *up_tasks)
     except Exception as e:
-        if not error_holder:
-            error_holder.append(e)
+        _abort_pipe(e)
     finally:
+        cancel_event.set()
         for t in down_tasks + up_tasks + [feeder_task]:
             if not t.done():
                 t.cancel()
@@ -1148,7 +1197,7 @@ async def zero_disk_turbo_pipe(
         raise error_holder[0]
 
     # Final 100% progress notification
-    asyncio.create_task(_safe_progress(file_size, file_size))
+    await _safe_progress(file_size, file_size)
 
     if is_big:
         return raw.types.InputFileBig(
@@ -1157,11 +1206,15 @@ async def zero_disk_turbo_pipe(
             name=new_filename
         )
     else:
+        md5_hash = hashlib.md5()
+        if small_chunks:
+            for p_idx in range(total_parts):
+                md5_hash.update(small_chunks.get(p_idx, b""))
         return raw.types.InputFile(
             id=new_file_id,
             parts=total_parts,
             name=new_filename,
-            md5_checksum=md5_hash.hexdigest() if md5_hash else ""
+            md5_checksum=md5_hash.hexdigest()
         )
 
 
