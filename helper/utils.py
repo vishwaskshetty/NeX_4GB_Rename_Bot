@@ -280,6 +280,42 @@ def sanitize_filename(name: str, default_ext: str = "") -> str:
     return cleaned
 
 
+def fit_telegram_card_filename(filename: str, max_total_len: int = 59) -> str:
+    """
+    Fits a sanitized filename within Telegram's 59-char server-preserved card limit
+    by trimming at whitespace word boundaries and balancing trailing brackets.
+    """
+    clean_name = sanitize_filename(filename)
+    if len(clean_name) <= max_total_len:
+        return clean_name
+
+    stem, ext = os.path.splitext(clean_name)
+    max_stem = max(1, max_total_len - len(ext))
+    if len(stem) <= max_stem:
+        return f"{stem}{ext}"
+
+    cut = stem.rfind(" ", 0, max_stem + 1)
+    trimmed = stem[:cut] if cut > 0 else stem[:max_stem]
+
+    for _ in range(4):
+        trimmed = trimmed.rstrip(" -_.([")
+        if trimmed.count("(") > trimmed.count(")"):
+            idx = trimmed.rfind("(")
+            if idx > 0:
+                trimmed = trimmed[:idx].rstrip(" -_.([")
+                continue
+        if trimmed.count("[") > trimmed.count("]"):
+            idx = trimmed.rfind("[")
+            if idx > 0:
+                trimmed = trimmed[:idx].rstrip(" -_.([")
+                continue
+        break
+
+    if not trimmed:
+        trimmed = stem[:max_stem].rstrip(" -_.([") or "file"
+    return f"{trimmed}{ext}"
+
+
 def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Optional[str]:
     """
     Produces a razor-sharp, crystal-clear 4:4:4 chroma thumbnail (max edge 320px)

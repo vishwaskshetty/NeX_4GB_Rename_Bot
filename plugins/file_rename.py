@@ -69,6 +69,7 @@ from helper.utils import (
     edit_message_content,
     sanitize_secrets,
     sanitize_filename,
+    fit_telegram_card_filename,
     is_duplicate_update,
     prepare_crisp_thumbnail,
     get_private_mode_markup
@@ -1864,9 +1865,14 @@ async def execute_rename_pipeline(
         
         async with RENAME_SEMAPHORE:
             raw_new_name = str(new_filename)
-            clean_name = sanitize_filename(new_filename)
-            new_filename = clean_name
-            print(f"📝 [FilenameCheck] raw_new_name={raw_new_name!r} final_new_filename={new_filename!r}", flush=True)
+            caption_filename = sanitize_filename(new_filename)
+            card_filename = fit_telegram_card_filename(caption_filename, max_total_len=59)
+            new_filename = card_filename
+            print(
+                f"📝 [FilenameCheck] caption_filename={caption_filename!r} "
+                f"card_filename={card_filename!r} (len={len(card_filename)})",
+                flush=True,
+            )
 
             # Check user settings and remux requirements upfront
             metadata_bool = await db.get_metadata_bool(user_id)
@@ -2342,20 +2348,20 @@ async def execute_rename_pipeline(
                 try:
                     if "{filename}" in c_caption:
                         caption = c_caption.format(
-                            filename=new_filename,
+                            filename=caption_filename,
                             filesize=humanbytes(actual_file_size),
                             duration=convert(duration)
                         )
                     else:
-                        caption = f"<b>{new_filename}</b>\n\n{c_caption}"
+                        caption = f"<b>{caption_filename}</b>\n\n{c_caption}"
                 except Exception:
-                    caption = f"<b>{new_filename}</b>\n\n{c_caption}"
+                    caption = f"<b>{caption_filename}</b>\n\n{c_caption}"
                 if b_caption and b_caption.strip() not in caption:
                     caption = f"{caption}\n\n{b_caption.strip()}"
             elif b_caption and b_caption.strip():
-                caption = f"<b>{new_filename}</b>\n\n{b_caption.strip()}"
+                caption = f"<b>{caption_filename}</b>\n\n{b_caption.strip()}"
             else:
-                caption = f"<b>{new_filename}</b>"
+                caption = f"<b>{caption_filename}</b>"
 
             # Check Bot Content Protection status
             protect_content = await db.get_protect_content()
