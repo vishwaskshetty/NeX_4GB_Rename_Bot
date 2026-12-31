@@ -587,21 +587,8 @@ async def _execute_track_mux_and_upload(client, message, ctx: dict, new_filename
         is_prem_active = bool(client_4gb and (getattr(client, "app_4gb_started", False) or getattr(client_4gb, "is_connected", False) or getattr(client_4gb, "storage", None)))
         uploader = client_4gb if is_prem_active else client
 
-        # Prepare crisp LANCZOS 4:4:4 thumbnail
+        # Custom user thumbnails are exclusive to File Rename; leave track_manager thumb unset
         thumb_path = None
-        try:
-            c_thumb = await db.get_thumbnail(user_id)
-            if c_thumb:
-                t_dir = os.path.join(work_dir, "thumb")
-                os.makedirs(t_dir, exist_ok=True)
-                t_raw = os.path.join(t_dir, "thumb_raw.jpg")
-                t_crisp = os.path.join(t_dir, "thumb_crisp.jpg")
-                await client.download_media(c_thumb, file_name=t_raw)
-                if os.path.exists(t_raw):
-                    thumb_path = prepare_crisp_thumbnail(t_raw, t_crisp)
-        except Exception as th_err:
-            log.warning(f"Track manager thumb error: {th_err}")
-            thumb_path = None
 
         # Prepare Bottom Caption: {new_file_name}\n\n{bottom_caption}
         b_caption = await db.get_bottom_caption(user_id)

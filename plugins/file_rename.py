@@ -1863,8 +1863,10 @@ async def execute_rename_pipeline(
         await ms.edit("⏳ <b>Adding to processing queue... Please wait.</b>")
         
         async with RENAME_SEMAPHORE:
+            raw_new_name = str(new_filename)
             clean_name = sanitize_filename(new_filename)
             new_filename = clean_name
+            print(f"📝 [FilenameCheck] raw_new_name={raw_new_name!r} final_new_filename={new_filename!r}", flush=True)
 
             # Check user settings and remux requirements upfront
             metadata_bool = await db.get_metadata_bool(user_id)
@@ -2001,7 +2003,7 @@ async def execute_rename_pipeline(
                     from PIL import Image as _PILImage
                     with _PILImage.open(processed) as _im:
                         tw, th = _im.size
-                        tprog = _im.info.get("progressive")
+                        tprog = bool(_im.info.get("progressive", False))
                     print(
                         f"🖼️ [Thumb] user={user_id} enabled={thumb_on} custom={using_custom} "
                         f"dims={tw}x{th} bytes={os.path.getsize(processed)} prog={tprog}",
@@ -2640,7 +2642,7 @@ async def execute_rename_pipeline(
                     if ph_path and os.path.exists(ph_path):
                         from PIL import Image as _PILDiag
                         with _PILDiag.open(ph_path) as _dim:
-                            _local_info = f"{_dim.size[0]}x{_dim.size[1]},{os.path.getsize(ph_path)}B,prog={_dim.info.get('progressive')}"
+                            _local_info = f"{_dim.size[0]}x{_dim.size[1]},{os.path.getsize(ph_path)}B,prog={bool(_dim.info.get('progressive', False))}"
                     print(
                         f"📊 [PostUploadThumb] upload_path_used={_up_path_used} sent_file_name={_sent_fname!r} "
                         f"local_thumb_info=({_local_info}) tg_thumbs={_tg_thumbs}",

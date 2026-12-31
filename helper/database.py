@@ -1042,12 +1042,17 @@ class Database:
 
     # ==================== SAMPLE VIDEO SETTINGS ====================
     async def get_thumb_enabled(self, user_id: int) -> bool:
-        user = await self.col.find_one({'_id': int(user_id)}, {'thumb_enabled': 1})
+        uid = int(user_id)
+        cached = _cache_get(f"user_settings:{uid}")
+        if cached is not None and "thumb_enabled" in cached:
+            return bool(cached["thumb_enabled"])
+        user = await self.col.find_one({'_id': uid}, {'thumb_enabled': 1})
         return bool(user.get('thumb_enabled', True)) if user else True
 
     async def set_thumb_enabled(self, user_id: int, status: bool):
-        await self.col.update_one({'_id': int(user_id)}, {'$set': {'thumb_enabled': bool(status)}}, upsert=True)
-        _cache_invalidate(f"user_settings:{user_id}")
+        uid = int(user_id)
+        await self.col.update_one({'_id': uid}, {'$set': {'thumb_enabled': bool(status)}}, upsert=True)
+        _cache_invalidate(f"user_settings:{uid}")
 
     async def get_sample_settings(self, user_id: int) -> dict:
         user = await self.col.find_one({'_id': int(user_id)})
