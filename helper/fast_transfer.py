@@ -1335,6 +1335,13 @@ async def send_input_file_big(
                 msg_entities = None
 
     # 7. Send Media via MTProto SendMedia
+    print(
+        f"📤 [SendMediaCheck] arg_new_filename={new_filename!r} "
+        f"input_file_name={getattr(input_file_big, 'name', None)!r} "
+        f"attr_filenames={[a.file_name for a in attributes if isinstance(a, raw.types.DocumentAttributeFilename)]!r} "
+        f"mime={mime!r} force_file={not send_as_video}",
+        flush=True,
+    )
     rpc_kwargs = {
         "peer": peer,
         "media": media,
