@@ -68,6 +68,7 @@ from helper.utils import (
     safe_reply_params,
     edit_message_content,
     sanitize_secrets,
+    sanitize_filename,
     is_duplicate_update,
     prepare_crisp_thumbnail,
     get_private_mode_markup
@@ -163,8 +164,9 @@ def apply_cleaner(filename: str, clean_words: str, replace_words: str) -> str:
             if word:
                 base_name = base_name.replace(word, "")
 
-    # Clean up redundant whitespace and underscores
-    base_name = re.sub(r'[\s_]+', ' ', base_name).strip()
+    # Clean up redundant whitespace without mangling intentional handles like @KNR_MOVIEES
+    base_name = re.sub(r'\s+_{2,}\s+', ' ', base_name)
+    base_name = re.sub(r'\s{2,}', ' ', base_name).strip()
     if not base_name:
         base_name = "Cleaned_File"
     return f"{base_name}{ext}"
@@ -1861,9 +1863,7 @@ async def execute_rename_pipeline(
         await ms.edit("⏳ <b>Adding to processing queue... Please wait.</b>")
         
         async with RENAME_SEMAPHORE:
-            clean_name = re.sub(r'[\\/*?:"<>|]', '_', str(new_filename)).strip()
-            if not clean_name:
-                clean_name = "renamed_file.mkv"
+            clean_name = sanitize_filename(new_filename)
             new_filename = clean_name
 
             # Check user settings and remux requirements upfront
@@ -2626,6 +2626,20 @@ async def execute_rename_pipeline(
                 # Strict Verification: sent_msg MUST be a valid message delivered to the user
                 if not sent_msg or not hasattr(sent_msg, "id"):
                     return await ms.edit("❌ <b>Delivery Failed: Renamed file could not be delivered to your chat. Please contact support.</b>\n\n⚡ @Nex_bots")
+
+                # Post-upload thumbnail diagnostics
+                try:
+                    _sent_media = getattr(sent_msg, "document", None) or getattr(sent_msg, "video", None) or getattr(sent_msg, "audio", None)
+                    _m_kind = "video" if getattr(sent_msg, "video", None) else ("document" if getattr(sent_msg, "document", None) else "other")
+                    _tg_fname = getattr(_sent_media, "file_name", None) if _sent_media else None
+                    _tg_thumbs = [(getattr(t, "width", 0), getattr(t, "height", 0), getattr(t, "file_size", 0)) for t in (getattr(_sent_media, "thumbs", None) or [])]
+                    _local_sz = os.path.getsize(ph_path) if (ph_path and os.path.exists(ph_path)) else 0
+                    print(
+                        f"📊 [PostUploadThumb] type={_m_kind} tg_name={_tg_fname!r} local_thumb_bytes={_local_sz} tg_thumbs={_tg_thumbs}",
+                        flush=True,
+                    )
+                except Exception as _diag_err:
+                    print(f"⚠️ [PostUploadThumb] diagnostic error: {_diag_err}", flush=True)
 
                 is_pipeline_success = True
 

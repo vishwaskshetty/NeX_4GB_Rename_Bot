@@ -260,6 +260,26 @@ def get_readable_time(seconds: int) -> str:
     return result.strip()
 
 
+def sanitize_filename(name: str, default_ext: str = "") -> str:
+    """
+    Sanitizes a filename for OS & Telegram without mangling spaces, emojis, or parentheses.
+    Removes only unsafe control/path characters, collapses repeated whitespace, and prevents duplicate extensions.
+    """
+    raw = str(name or "").strip()
+    # Strip OS/Telegram-unsafe control & path characters
+    cleaned = re.sub(r'[\\/:*?"<>|\n\r\t\x00]+', " ", raw)
+    # Remove stray multi-underscores surrounded by spaces without touching @handles like @KNR_MOVIEES
+    cleaned = re.sub(r"\s+_{2,}\s+", " ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    if not cleaned:
+        cleaned = "NeX_Renamed_File"
+    if default_ext:
+        ext = default_ext if default_ext.startswith(".") else f".{default_ext}"
+        if not cleaned.lower().endswith(ext.lower()):
+            cleaned = f"{cleaned}{ext}"
+    return cleaned
+
+
 def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Optional[str]:
     """
     Produces a razor-sharp, crystal-clear 4:4:4 chroma thumbnail (max edge 320px)
@@ -271,7 +291,12 @@ def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Option
     if not Image:
         return raw_image_path
     try:
-        out_path = out_path or raw_image_path
+        if out_path:
+            base_out, _ = os.path.splitext(out_path)
+            out_path = f"{base_out}.jpg"
+        else:
+            base_in, _ = os.path.splitext(raw_image_path)
+            out_path = f"{base_in}_320.jpg"
 
         with Image.open(raw_image_path) as img:
             img = ImageOps.exif_transpose(img)
@@ -285,22 +310,15 @@ def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Option
 
             orig_w, orig_h = img.size
 
-            # Resize aspect-preserved so longest side is 320px using LANCZOS (never upscale tiny sources)
+            # Fit cleanly into 320x320 preserving aspect ratio (no cropping/zooming, no upscaling tiny sources)
             max_edge = 320
             longest = max(orig_w, orig_h)
             if longest > max_edge:
-                if orig_w >= orig_h:
-                    new_w = max_edge
-                    new_h = max(1, int(round((orig_h * max_edge) / orig_w)))
-                else:
-                    new_h = max_edge
-                    new_w = max(1, int(round((orig_w * max_edge) / orig_h)))
-
                 try:
                     resample_method = Image.Resampling.LANCZOS
                 except AttributeError:
                     resample_method = getattr(Image, "LANCZOS", 1)
-                img = img.resize((new_w, new_h), resample=resample_method)
+                img = ImageOps.contain(img, (max_edge, max_edge), method=resample_method)
             elif longest < max_edge:
                 print(f"⚠️ Low-res thumbnail source detected ({orig_w}x{orig_h} < 320px); skipping upscale.", flush=True)
 

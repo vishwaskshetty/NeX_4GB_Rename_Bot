@@ -1251,8 +1251,13 @@ async def send_input_file_big(
     thumb_input = None
     if thumb_path and os.path.exists(thumb_path) and os.path.getsize(thumb_path) > 0:
         try:
-            thumb_input = await uploader_client.save_file(thumb_path)
-            print(f"🖼️ [MTProto] Uploaded custom thumb ({os.path.getsize(thumb_path)} bytes) -> {type(thumb_input).__name__}", flush=True)
+            thumb_name = os.path.basename(thumb_path)
+            if not thumb_name.lower().endswith(".jpg"):
+                thumb_name = "thumb.jpg"
+            thumb_input = await uploader_client.save_file(thumb_path, file_name=thumb_name)
+            if thumb_input and hasattr(thumb_input, "name"):
+                thumb_input.name = thumb_name
+            print(f"🖼️ [MTProto] Uploaded custom thumb ({os.path.getsize(thumb_path)} bytes, name={thumb_name}) -> {type(thumb_input).__name__}", flush=True)
         except Exception as t_err:
             import traceback as _tb
             _tb.print_exc()
