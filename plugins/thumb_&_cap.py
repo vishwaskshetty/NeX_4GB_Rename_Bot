@@ -1,3 +1,4 @@
+import os
 from pyrogram import Client, filters
 from pyrogram.types import ForceReply
 from helper.database import db
@@ -118,6 +119,22 @@ async def addthumbs(client, message):
         )
 
     USER_STATE.pop(user_id, None)
-    ms = await message.reply_text("⏳ <i>Processing and saving thumbnail...</i>")
-    await db.set_thumbnail(message.from_user.id, file_id=message.photo.file_id)                
-    await ms.edit("✅ <b>Custom Thumbnail Saved Successfully!</b>\n\n<i>Aspect ratio will be preserved automatically.</i>\n\n⚡ @Nex_bots")
+    ms = await message.reply_text("⏳ <i>Verifying and saving custom thumbnail...</i>")
+    file_id = message.photo.file_id
+    tmp_check = f"/tmp/verify_thumb_{user_id}_{message.id}.jpg"
+    try:
+        dl = await client.download_media(file_id, file_name=tmp_check)
+        if not dl or not os.path.exists(dl) or os.path.getsize(dl) == 0:
+            return await ms.edit("❌ <b>Failed to verify thumbnail image. Please re-upload a valid photo!</b>\n\n⚡ @Nex_bots")
+    except Exception as e:
+        print(f"⚠️ Thumbnail verification failed for {user_id}: {e}", flush=True)
+        return await ms.edit("❌ <b>Failed to verify thumbnail image. Please re-upload a valid photo!</b>\n\n⚡ @Nex_bots")
+    finally:
+        if os.path.exists(tmp_check):
+            try:
+                os.remove(tmp_check)
+            except Exception:
+                pass
+
+    await db.set_thumbnail(user_id, file_id=file_id)
+    await ms.edit("✅ <b>Custom Thumbnail Saved &amp; Enabled!</b>\n\n<i>It will be attached in crisp 320px HD to your renamed files.</i>\n\n⚡ @Nex_bots")

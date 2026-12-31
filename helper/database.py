@@ -267,11 +267,19 @@ class Database:
     
     # Thumbnail methods
     async def set_thumbnail(self, id, file_id):
-        await self.col.update_one({'_id': int(id)}, {'$set': {'file_id': file_id}}, upsert=True)
-        _cache_invalidate(f"user_settings:{id}")
+        uid = int(id)
+        update_doc = {'file_id': file_id}
+        if file_id:
+            update_doc['thumb_enabled'] = True
+        await self.col.update_one({'_id': uid}, {'$set': update_doc}, upsert=True)
+        _cache_invalidate(f"user_settings:{uid}")
 
     async def get_thumbnail(self, id):
-        user = await self.col.find_one({'_id': int(id)})
+        uid = int(id)
+        cached = _cache_get(f"user_settings:{uid}")
+        if cached and "thumbnail" in cached:
+            return cached["thumbnail"]
+        user = await self.col.find_one({'_id': uid})
         return user.get('file_id', None) if user else None
 
     # Caption methods
@@ -406,7 +414,8 @@ class Database:
 
     # Full User Settings Aggregator
     async def get_user_settings(self, id):
-        ck = f"user_settings:{id}"
+        uid = int(id)
+        ck = f"user_settings:{uid}"
         cached = _cache_get(ck)
         if cached is not None:
             return cached

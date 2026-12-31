@@ -285,9 +285,10 @@ def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Option
 
             orig_w, orig_h = img.size
 
-            # Resize aspect-preserved so longest side is exact 320px using LANCZOS
+            # Resize aspect-preserved so longest side is 320px using LANCZOS (never upscale tiny sources)
             max_edge = 320
-            if max(orig_w, orig_h) != max_edge:
+            longest = max(orig_w, orig_h)
+            if longest > max_edge:
                 if orig_w >= orig_h:
                     new_w = max_edge
                     new_h = max(1, int(round((orig_h * max_edge) / orig_w)))
@@ -300,6 +301,8 @@ def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Option
                 except AttributeError:
                     resample_method = getattr(Image, "LANCZOS", 1)
                 img = img.resize((new_w, new_h), resample=resample_method)
+            elif longest < max_edge:
+                print(f"⚠️ Low-res thumbnail source detected ({orig_w}x{orig_h} < 320px); skipping upscale.", flush=True)
 
             # Subtle clarity & contrast enhancement for razor-sharp movie posters & text
             try:
@@ -308,8 +311,8 @@ def prepare_crisp_thumbnail(raw_image_path: str, out_path: str = None) -> Option
             except Exception:
                 pass
 
-            # Baseline JPEG (4:4:4 subsampling=0) stepping quality down by 5 until <= 195KB
-            for q in [95, 90, 85, 80, 75, 70]:
+            # Baseline JPEG (4:4:4 subsampling=0) stepping quality down by 5 (floor 60) until <= 195KB
+            for q in [95, 90, 85, 80, 75, 70, 65, 60]:
                 img.save(out_path, format="JPEG", quality=q, progressive=False, optimize=True, subsampling=0)
                 if os.path.exists(out_path) and os.path.getsize(out_path) <= 195 * 1024:
                     break

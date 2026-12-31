@@ -1239,6 +1239,24 @@ async def refunc(client, message):
                 "❌ <b>Please send a photo for your thumbnail.</b>\n\n⚡ @Nex_bots",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_user_input")]])
             )
+        tmp_check = f"/tmp/verify_thumb_{user_id}_{message.id}.jpg"
+        try:
+            dl = await client.download_media(photo.file_id, file_name=tmp_check)
+            if not dl or not os.path.exists(dl) or os.path.getsize(dl) == 0:
+                raise RuntimeError("Empty thumbnail download")
+        except Exception as e:
+            print(f"⚠️ Thumbnail verification failed for {user_id}: {e}", flush=True)
+            return await message.reply_text(
+                "❌ <b>Failed to verify thumbnail image. Please re-upload a valid photo!</b>\n\n⚡ @Nex_bots",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="cancel_user_input")]])
+            )
+        finally:
+            if os.path.exists(tmp_check):
+                try:
+                    os.remove(tmp_check)
+                except Exception:
+                    pass
+
         await db.set_thumbnail(user_id, file_id=photo.file_id)
         try:
             await message.delete()
@@ -1761,9 +1779,11 @@ async def execute_rename_pipeline(
     ms = getattr(status_target, "message", status_target)
     is_pipeline_success = False
 
-    # Resolve user_id cleanly
+    # Resolve user_id cleanly (prioritize update.from_user over file_msg.from_user)
     if not user_id:
-        if hasattr(status_target, "from_user") and status_target.from_user and not getattr(status_target.from_user, "is_bot", False):
+        if hasattr(update, "from_user") and update.from_user and not getattr(update.from_user, "is_bot", False):
+            user_id = update.from_user.id
+        elif hasattr(status_target, "from_user") and status_target.from_user and not getattr(status_target.from_user, "is_bot", False):
             user_id = status_target.from_user.id
         elif file_msg and hasattr(file_msg, "chat") and file_msg.chat:
             user_id = file_msg.chat.id
@@ -1771,10 +1791,7 @@ async def execute_rename_pipeline(
             user_id = file_msg.from_user.id
         elif hasattr(ms, "chat") and ms.chat:
             user_id = ms.chat.id
-        elif hasattr(update, "from_user") and update.from_user:
-            user_id = update.from_user.id
-        else:
-            user_id = 0
+    user_id = int(user_id or 0)
 
     task_key = f"exec_{user_id}_{file_msg.id if file_msg else 'none'}_{new_filename}"
     if await is_duplicate_update(task_key, ttl=10.0):
@@ -1962,23 +1979,45 @@ async def execute_rename_pipeline(
                 thumb_on = await db.get_thumb_enabled(user_id)
                 c_thumb = (await db.get_thumbnail(user_id)) if thumb_on else None
                 media = file_msg.document or file_msg.video or file_msg.audio
-                target_file_id = None
-                if c_thumb:
-                    target_file_id = c_thumb
-                elif hasattr(media, 'thumbs') and media.thumbs:
-                    # Pick highest resolution thumbnail from original media [-1]
-                    target_file_id = media.thumbs[-1].file_id
+                using_custom = bool(c_thumb)
+                target_file_id = c_thumb if using_custom else (
+                    media.thumbs[-1].file_id if (hasattr(media, 'thumbs') and media.thumbs) else None
+                )
 
-                if target_file_id:
-                    try:
-                        raw_thumb_dest = os.path.join(work_dir, "raw_thumb.jpg")
-                        t_path = await client.download_media(target_file_id, file_name=raw_thumb_dest)
-                        if t_path and os.path.exists(t_path) and os.path.getsize(t_path) > 0:
-                            crisp_dest = os.path.join(work_dir, "thumb.jpg")
-                            return await asyncio.to_thread(prepare_crisp_thumbnail, t_path, crisp_dest)
-                    except Exception as e:
-                        print(f"Thumbnail processing error: {e}")
-                return None
+                if not target_file_id:
+                    print(f"🖼️ [Thumb] user={user_id} enabled={thumb_on} custom=False -> no thumb", flush=True)
+                    return None
+
+                raw_thumb_dest = os.path.join(work_dir, f"raw_thumb_{user_id}_{getattr(file_msg, 'id', 0)}.jpg")
+                crisp_dest = os.path.join(work_dir, f"thumb_{user_id}_{getattr(file_msg, 'id', 0)}.jpg")
+                try:
+                    t_path = await client.download_media(target_file_id, file_name=raw_thumb_dest)
+                    if not t_path or not os.path.exists(t_path) or os.path.getsize(t_path) == 0:
+                        raise RuntimeError("Downloaded thumbnail file is empty or missing")
+                    processed = await asyncio.to_thread(prepare_crisp_thumbnail, t_path, crisp_dest)
+                    if not processed or not os.path.exists(processed) or os.path.getsize(processed) == 0:
+                        raise RuntimeError("prepare_crisp_thumbnail produced no output")
+                    from PIL import Image as _PILImage
+                    with _PILImage.open(processed) as _im:
+                        tw, th = _im.size
+                    print(
+                        f"🖼️ [Thumb] user={user_id} enabled={thumb_on} custom={using_custom} "
+                        f"dims={tw}x{th} bytes={os.path.getsize(processed)}",
+                        flush=True,
+                    )
+                    return processed
+                except Exception as e:
+                    traceback.print_exc()
+                    print(f"⚠️ [Thumb] Error for user={user_id} custom={using_custom}: {e}", flush=True)
+                    if using_custom:
+                        try:
+                            await client.send_message(
+                                user_id,
+                                "⚠️ <b>Your custom thumbnail could not be downloaded/processed. Please re-upload it in ⚙️ Settings!</b>",
+                            )
+                        except Exception:
+                            pass
+                    return None
 
             async def _fetch_dims(f_path):
                 if is_video and os.path.exists(f_path):

@@ -1252,7 +1252,10 @@ async def send_input_file_big(
     if thumb_path and os.path.exists(thumb_path) and os.path.getsize(thumb_path) > 0:
         try:
             thumb_input = await uploader_client.save_file(thumb_path)
+            print(f"🖼️ [MTProto] Uploaded custom thumb ({os.path.getsize(thumb_path)} bytes) -> {type(thumb_input).__name__}", flush=True)
         except Exception as t_err:
+            import traceback as _tb
+            _tb.print_exc()
             log.warning(f"send_input_file_big thumbnail upload error: {t_err}")
             thumb_input = None
 
