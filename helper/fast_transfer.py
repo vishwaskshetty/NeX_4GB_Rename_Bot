@@ -34,6 +34,9 @@ async def _fast_save_file(self, path, *args, **kwargs):
     if isinstance(path, (raw.base.InputFile, raw.types.InputFile, raw.types.InputFileBig)):
         return path
     if isinstance(path, str) and os.path.exists(path) and os.path.isfile(path):
+        # For small files (< 512KB, e.g. 320px thumbnails), use Pyrogram's native single-part save_file
+        if os.path.getsize(path) < 512 * 1024 and _original_save_file:
+            return await _original_save_file(self, path, *args, **kwargs)
         progress = kwargs.get("progress")
         progress_args = kwargs.get("progress_args", ())
         if not progress and len(args) >= 1:

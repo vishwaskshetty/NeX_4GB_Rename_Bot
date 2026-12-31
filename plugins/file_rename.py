@@ -1902,8 +1902,9 @@ async def execute_rename_pipeline(
             os.makedirs(work_dir, exist_ok=True)
             abs_work_dir = os.path.abspath(work_dir)
             ACTIVE_WORK_DIRS.add(abs_work_dir)
-            final_file_path = os.path.join(work_dir, new_filename)
-            download_path = os.path.join(work_dir, f"dl_{new_filename}") if is_remux_needed else final_file_path
+            _disp_ext = os.path.splitext(new_filename)[1] or ".mkv"
+            final_file_path = os.path.join(work_dir, f"{user_id}_{getattr(file_msg, 'id', 0)}{_disp_ext}")
+            download_path = os.path.join(work_dir, f"dl_{user_id}_{getattr(file_msg, 'id', 0)}{_disp_ext}") if is_remux_needed else final_file_path
             file_path = download_path
             ph_path = None
             sample_path = None
@@ -1995,20 +1996,20 @@ async def execute_rename_pipeline(
                     if not t_path or not os.path.exists(t_path) or os.path.getsize(t_path) == 0:
                         raise RuntimeError("Downloaded thumbnail file is empty or missing")
                     processed = await asyncio.to_thread(prepare_crisp_thumbnail, t_path, crisp_dest)
-                    if not processed or not os.path.exists(processed) or os.path.getsize(processed) == 0:
-                        raise RuntimeError("prepare_crisp_thumbnail produced no output")
+                    if not processed or not os.path.exists(processed) or not (0 < os.path.getsize(processed) <= 199680):
+                        raise RuntimeError(f"prepare_crisp_thumbnail invalid output: {processed}")
                     from PIL import Image as _PILImage
                     with _PILImage.open(processed) as _im:
                         tw, th = _im.size
+                        tprog = _im.info.get("progressive")
                     print(
                         f"🖼️ [Thumb] user={user_id} enabled={thumb_on} custom={using_custom} "
-                        f"dims={tw}x{th} bytes={os.path.getsize(processed)}",
+                        f"dims={tw}x{th} bytes={os.path.getsize(processed)} prog={tprog}",
                         flush=True,
                     )
                     return processed
                 except Exception as e:
-                    traceback.print_exc()
-                    print(f"⚠️ [Thumb] Error for user={user_id} custom={using_custom}: {e}", flush=True)
+                    log.exception(f"⚠️ [Thumb] Error for user={user_id} custom={using_custom}: {e}")
                     if using_custom:
                         try:
                             await client.send_message(
@@ -2630,16 +2631,23 @@ async def execute_rename_pipeline(
                 # Post-upload thumbnail diagnostics
                 try:
                     _sent_media = getattr(sent_msg, "document", None) or getattr(sent_msg, "video", None) or getattr(sent_msg, "audio", None)
-                    _m_kind = "video" if getattr(sent_msg, "video", None) else ("document" if getattr(sent_msg, "document", None) else "other")
-                    _tg_fname = getattr(_sent_media, "file_name", None) if _sent_media else None
+                    _up_path_used = "raw_mtproto" if use_zero_disk else (
+                        "pyrogram_video" if upload_type == "video" else ("pyrogram_audio" if upload_type == "audio" else "pyrogram_doc")
+                    )
+                    _sent_fname = getattr(_sent_media, "file_name", None) if _sent_media else None
                     _tg_thumbs = [(getattr(t, "width", 0), getattr(t, "height", 0), getattr(t, "file_size", 0)) for t in (getattr(_sent_media, "thumbs", None) or [])]
-                    _local_sz = os.path.getsize(ph_path) if (ph_path and os.path.exists(ph_path)) else 0
+                    _local_info = "none"
+                    if ph_path and os.path.exists(ph_path):
+                        from PIL import Image as _PILDiag
+                        with _PILDiag.open(ph_path) as _dim:
+                            _local_info = f"{_dim.size[0]}x{_dim.size[1]},{os.path.getsize(ph_path)}B,prog={_dim.info.get('progressive')}"
                     print(
-                        f"📊 [PostUploadThumb] type={_m_kind} tg_name={_tg_fname!r} local_thumb_bytes={_local_sz} tg_thumbs={_tg_thumbs}",
+                        f"📊 [PostUploadThumb] upload_path_used={_up_path_used} sent_file_name={_sent_fname!r} "
+                        f"local_thumb_info=({_local_info}) tg_thumbs={_tg_thumbs}",
                         flush=True,
                     )
                 except Exception as _diag_err:
-                    print(f"⚠️ [PostUploadThumb] diagnostic error: {_diag_err}", flush=True)
+                    log.exception(f"⚠️ [PostUploadThumb] diagnostic error: {_diag_err}")
 
                 is_pipeline_success = True
 
